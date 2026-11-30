@@ -104,6 +104,7 @@ implicit behavior change.
 | `branding-files` | four standard files | Plain names required in the source and copied atomically. |
 | **Artisan** | | |
 | `run-migrations` | `true` | `migrate --force`, followed by an assertion that none remain pending. |
+| `run-auth-manager-migrations` | `false` | For a host embedding `bherila/auth-manager`: `auth-manager:migrate --force --no-interaction` right after the host's `migrate`, in the same Artisan invocation and path, then an assertion that no provider migration remains pending. Independent of `run-migrations`. Refuses `migration-order: before-upload`. See [Embedded auth-manager](#embedded-auth-manager). |
 | `runtime-audit` | `false` | Atomic stable-directory only: read-only canonical cached paths and persistent database audit after final-path hooks, and again after finalization with serving/lock/inventory checks. Missing runtime leaves fail; nothing is provisioned. |
 | `post-finalize-script` | — | Runner-side read-only diagnostic after successful atomic finalization, with finalizer `DEPLOY_*` status. |
 | `operational-audit` | `false` | Atomic only: independent pending-migration assertion and read-only configured queue/failed-job aggregate reporting before selection and again before serving. |
@@ -228,7 +229,8 @@ The atomic order is:
 3. for an already-versioned or fresh app, pause cron/old code now and run `quiesce-script`; first
    conversion remains quiesced from step 1;
 4. persist the database-risk marker, then run `pre-migrate-script <candidate> <php> <stable>`;
-5. migrate and assert no pending migrations on the candidate; for `release-symlink`, cache config and
+5. migrate and assert no pending migrations on the candidate (then, with `run-auth-manager-migrations`,
+   the embedded provider's migrations and their assertion); for `release-symlink`, cache config and
    run `artisan-commands` there as before;
 6. run `post-deploy-script <candidate> <php> <stable>` and `pre-activate-script` with the same args;
 7. re-prove old and candidate maintenance, retain old code and select the candidate with guarded
@@ -390,6 +392,8 @@ an existing Laravel deployment. It verifies that the application and migration d
 uploads candidate migration files without `--delete`, installs the configured environment, runs the
 pre-migrate hook and migrations against the previous release, and confirms none remain pending before
 the main upload begins. Migrations used this way must remain compatible with the previous release.
+`run-auth-manager-migrations` is refused with this order: the previous release's `vendor/` may not
+contain the provider, or may carry its older migrations.
 
 ## Application-specific steps
 
@@ -424,6 +428,31 @@ an optional private branding bundle can keep that policy declarative:
           .db-credentials
           /public/branding/
 ```
+
+### Embedded auth-manager
+
+A host that installs `bherila/auth-manager` in embedded mode owns a second migrations repository: the
+provider's tables live on the `auth-manager` connection, and the host's `php artisan migrate` never runs
+them. Opt in, and every deploy runs the provider's migrations too:
+
+```yaml
+    - uses: bherila/shared-cpanel-deployment@<sha> # v2.7.0 or later
+      with:
+        # connection, deploy-dir and site-url omitted
+        run-auth-manager-migrations: true
+```
+
+The action then runs `auth-manager:migrate --force --no-interaction` directly after the host's
+`migrate --force`, in the same remote Artisan invocation: the same candidate path, PHP binary,
+`artisan-memory-limit` and freshly cleared configuration. A failure stops the deploy at the first
+failing command, exactly like a failed host migration. Afterwards `auth-manager:migrate --status` must
+list no pending provider migration. Both run inside the atomic database-risk boundary, before
+`post-deploy-script`, `pre-activate-script` and selection, so `failure-policy` applies to them as it does
+to the host's migrations: `rollback` is safe only if the provider's migrations are also compatible with
+the prior release. In in-place mode they run at the host migration's after-upload position.
+
+The input is a fixed opt-in, not a probe: enable it only for hosts that always embed the provider. The
+default `false` sends exactly the same commands as before.
 
 Set `artisan-memory-limit: 1G` when the application exceeds the host's CLI default. The limit applies
 to atomic maintenance/serving probes, lifecycle `down`/`up`, migration execution, the pending-migration

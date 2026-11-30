@@ -48,6 +48,8 @@ versioned_drain=$(line_of 'name: Drain processes before the atomic risk boundary
 risk=$(line_of 'name: Enter the atomic database-risk boundary')
 pre_migrate=$(line_of 'name: Run the pre-migrate script')
 migrate=$(line_of 'name: Clear config and migrate')
+verify_migrations=$(line_of 'name: Verify migrations completed')
+verify_provider_migrations=$(line_of 'name: Verify embedded auth-manager migrations completed')
 candidate_cache=$(line_of 'name: Cache config and run extra Artisan commands')
 post_deploy=$(line_of 'name: Run the post-deploy script')
 pre_activate=$(line_of 'name: Run atomic pre-activation checks')
@@ -71,6 +73,11 @@ check "explicit recovery must prove serving before a new transaction" grep -Fq '
 check "capacity is enforced before candidate upload" test "$begin" -lt "$capacity" -a "$capacity" -lt "$upload"
 check "legacy worker drain precedes first-conversion mutation" test "$preflight" -lt "$conversion_quiesce" -a "$conversion_quiesce" -lt "$conversion_drain" -a "$conversion_drain" -lt "$prepare"
 check "versioned worker drain precedes durable risk and migration" test "$prepare" -lt "$versioned_quiesce" -a "$versioned_quiesce" -lt "$versioned_drain" -a "$versioned_drain" -lt "$risk" -a "$risk" -lt "$pre_migrate" -a "$pre_migrate" -lt "$migrate"
+check "embedded auth-manager migrations are verified inside the risk boundary, before candidate checks and selection" test "$risk" -lt "$migrate" -a "$migrate" -lt "$verify_migrations" -a "$verify_migrations" -lt "$verify_provider_migrations" -a "$verify_provider_migrations" -lt "$candidate_cache" -a "$verify_provider_migrations" -lt "$post_deploy" -a "$verify_provider_migrations" -lt "$activate"
+auth_manager_default=$(awk '$1 == "run-auth-manager-migrations:" { found=1 } found && $1 == "default:" { print $2; exit }' "$action")
+check "embedded auth-manager migrations are opt-in" test "$auth_manager_default" = "'false'"
+check "embedded auth-manager migrations run in the host's migration invocation" grep -Fq 'commands+=("auth-manager:migrate --force --no-interaction")' "$action"
+check "embedded auth-manager migrations refuse the previous-release migration order" grep -Fq "run-auth-manager-migrations requires migration-order 'after-upload'." "$action"
 check "candidate-path caching is disabled only for real stable-directory activation" grep -Fq "if: inputs.deployment-mode != 'atomic' || inputs.atomic-layout != 'stable-directory'" "$action"
 check "release-symlink and in-place caching retain their pre-activation order" test "$migrate" -lt "$candidate_cache" -a "$candidate_cache" -lt "$post_deploy"
 check "candidate post-deploy checks gate activation" test "$post_deploy" -lt "$pre_activate" -a "$pre_activate" -lt "$activate"

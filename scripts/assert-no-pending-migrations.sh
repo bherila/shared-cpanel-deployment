@@ -4,17 +4,21 @@
 #
 # Runs ON THE HOST after `artisan migrate --force`:
 #
-#   bash -s -- <app-dir> <php> <memory-limit> < scripts/assert-no-pending-migrations.sh
+#   bash -s -- <app-dir> <php> <memory-limit> [auth-manager] < scripts/assert-no-pending-migrations.sh
+#
+# With the literal fourth argument `auth-manager`, it checks an embedded bherila/auth-manager's
+# own migrations repository (`artisan auth-manager:migrate --status`) instead of the host's.
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
-    echo "usage: assert-no-pending-migrations.sh <app-dir> <php> <memory-limit>" >&2
+if [ "$#" -ne 3 ] && { [ "$#" -ne 4 ] || [ "$4" != auth-manager ]; }; then
+    echo "usage: assert-no-pending-migrations.sh <app-dir> <php> <memory-limit> [auth-manager]" >&2
     exit 2
 fi
 
 app_dir=$1
 php=$2
 memory_limit=$3
+scope=${4:-host}
 deploy_home=${DEPLOY_HOME:-$HOME}
 
 case $app_dir in
@@ -51,21 +55,31 @@ if [ ! -f artisan ]; then
     exit 1
 fi
 
-if [ -n "$memory_limit" ]; then
-    status=$("$php" -d "memory_limit=$memory_limit" artisan migrate:status --pending --no-ansi 2>&1) || result=$?
+if [ "$scope" = auth-manager ]; then
+    # The provider's status command lists every migration; only Pending rows fail.
+    status_command=(auth-manager:migrate --status --no-ansi)
+    label='auth-manager '
+    pending_message='Auth-manager migrations remain pending after auth-manager:migrate completed.'
 else
-    status=$("$php" artisan migrate:status --pending --no-ansi 2>&1) || result=$?
+    status_command=(migrate:status --pending --no-ansi)
+    label=''
+    pending_message='Migrations remain pending after migrate completed.'
+fi
+if [ -n "$memory_limit" ]; then
+    status=$("$php" -d "memory_limit=$memory_limit" artisan "${status_command[@]}" 2>&1) || result=$?
+else
+    status=$("$php" artisan "${status_command[@]}" 2>&1) || result=$?
 fi
 if [ "${result:-0}" -ne 0 ]; then
     printf '%s\n' "$status" >&2
-    echo "::error::Could not read migration status after migrate completed." >&2
+    echo "::error::Could not read ${label}migration status after migrate completed." >&2
     exit 1
 fi
 
 if printf '%s\n' "$status" | grep -Eq '(^|[[:space:]])Pending[[:space:]]*$'; then
     printf '%s\n' "$status" >&2
-    echo "::error::Migrations remain pending after migrate completed." >&2
+    echo "::error::$pending_message" >&2
     exit 1
 fi
 
-echo "No pending migrations remain."
+echo "No pending ${label}migrations remain."
