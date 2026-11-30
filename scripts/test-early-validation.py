@@ -167,6 +167,9 @@ for enabled in ('operational-audit', 'runtime-audit'):
     reject(enabled + ' unlimited memory', {enabled: 'true', 'artisan-memory-limit': '-1'}, 'resolve')
 for value in ('8589934592G', '8796093022208m', '9007199254740992K', '18446744073709551616G', '9' * 4096 + 'M'):
     reject('overflow memory ' + value[:24], {'artisan-memory-limit': value}, 'resolve')
+reject('non-boolean run-auth-manager-migrations', {'run-auth-manager-migrations': 'yes'}, 'resolve')
+reject('auth-manager migrations against the previous release',
+       {'deployment-mode': 'in-place', 'migration-order': 'before-upload', 'run-auth-manager-migrations': 'true'}, 'resolve')
 reject('invalid cron memory', {'cron-memory-limit': 'unlimited'}, 'cron')
 reject('invalid scheduler log', {'scheduler-log': '/outside'}, 'cron')
 reject('wrong Artisan binary', {'cron-lines': '* * * * * cd "$HOME/app" && php artisan schedule:run # JOB:test'}, 'cron')
@@ -182,6 +185,45 @@ accepted('disabled cron ignores unused malformed configuration', {'deploy-dir': 
          'cron-memory-limit': 'bad', 'scheduler-log': '/outside', 'cron-lines': 'bad'}, expect_cron=False)
 for value in ('8589934591G', '8796093022207m', '9007199254740991K', '1k', '256M'):
     accepted('finite boundary ' + value, {'deploy-dir': 'app', 'operational-audit': 'true', 'artisan-memory-limit': value})
+
+# The migration step's SSH arguments are unchanged unless the embedded provider is opted in;
+# opting in appends its migrate to the same invocation, and adds its own pending assertion.
+MIGRATE = 'Clear config and migrate'
+VERIFY_HOST = 'Verify migrations completed'
+VERIFY_PROVIDER = 'Verify embedded auth-manager migrations completed'
+PROVIDER_MIGRATE = 'auth-manager:migrate --force --no-interaction'
+for mode in ('atomic', 'in-place'):
+    for changes, expected_commands, provider_verified in (
+            ({}, ['config:clear', 'migrate --force'], False),
+            ({'run-auth-manager-migrations': 'false'}, ['config:clear', 'migrate --force'], False),
+            ({'run-auth-manager-migrations': 'true'}, ['config:clear', 'migrate --force', PROVIDER_MIGRATE], True),
+            ({'run-auth-manager-migrations': 'true', 'run-migrations': 'false'}, ['config:clear', PROVIDER_MIGRATE], True)):
+        with tempfile.TemporaryDirectory(prefix='shared-early-') as temporary:
+            f = Fixture(Path(temporary), {'deploy-dir': 'app', 'deployment-mode': mode, **changes})
+            resolve, _ = f.preflight()
+            assert resolve.returncode == 0, (mode, changes, resolve.stderr)
+            f.context['steps.ssh.outputs.target'] = 'fixture'
+            app_dir = f.context['steps.resolve.outputs.app-dir']
+            php = f.context['steps.resolve.outputs.php']
+            assert f.execute(MIGRATE).returncode == 0
+            args = json.loads((f.root / 'ssh.json').read_text())
+            assert args[0] == 'fixture', args
+            assert shlex.split(args[-1]) == ['nohup', 'bash', '-s', '--', app_dir, php, ''] + expected_commands, args
+            (f.root / 'ssh.json').unlink()
+            host_verify = f.execute(VERIFY_HOST)
+            assert (host_verify is not None) == (changes.get('run-migrations', 'true') == 'true')
+            if host_verify is not None:
+                assert shlex.split(json.loads((f.root / 'ssh.json').read_text())[-1]) == \
+                    ['nohup', 'bash', '-s', '--', app_dir, php, '']
+                (f.root / 'ssh.json').unlink()
+            provider_verify = f.execute(VERIFY_PROVIDER)
+            assert (provider_verify is not None) == provider_verified, (mode, changes)
+            if provider_verify is not None:
+                assert provider_verify.returncode == 0
+                assert shlex.split(json.loads((f.root / 'ssh.json').read_text())[-1]) == \
+                    ['nohup', 'bash', '-s', '--', app_dir, php, '', 'auth-manager']
+            f.execute(CLEAN)
+        print('ok - ' + mode + ' migrate step with ' + (json.dumps(changes) if changes else 'defaults'))
 
 # Both installation bodies must consume the identical prevalidated bytes, even
 # when the original inputs change later. A changed artifact must never reach SSH.
