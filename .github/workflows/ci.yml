@@ -101,6 +101,9 @@ jobs:
       - name: Plain Linux loopback origin with real curl
         run: python3 scripts/test-linux-origin.py
 
+      - name: Host profiles against the v2.7.0 cPanel plan
+        run: python3 scripts/test-host-profile.py
+
       - name: configure-env.sh harness
         run: bash scripts/test-configure-env.sh
 

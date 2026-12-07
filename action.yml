@@ -1,8 +1,8 @@
 name: Deploy Laravel to cPanel
 description: >-
-  Deploy Laravel to versioned releases on a shared cPanel account: pinned SSH, guarded candidate upload,
-  persistent runtime data, candidate migrations and checks, failure-safe activation, scoped cron, recovery,
-  and exact live-release reporting. Legacy in-place deployment remains an explicit escape hatch.
+  Deploy Laravel to versioned releases on a shared cPanel account or a plain Linux account: pinned SSH,
+  guarded candidate upload, persistent runtime data, candidate migrations and checks, failure-safe activation,
+  scoped cron, recovery, and exact live-release reporting. Legacy in-place deployment remains an explicit escape hatch.
 author: bherila
 
 branding:
@@ -27,6 +27,14 @@ inputs:
     description: SSH alias written for this deploy; also returned as the ssh-target output.
     required: false
     default: cpanel-deploy
+  host-profile:
+    description: >-
+      cpanel (default) or linux. linux is a plain Linux account served by its own web server and PHP-FPM
+      pool, without cPanel tools: php-binary defaults to /usr/bin/php, nothing is written to public/.htaccess,
+      verify-web-php defaults to false, and install-cron must be given explicitly. Every other input
+      behaves the same in both profiles.
+    required: false
+    default: cpanel
 
   # ── Application ──────────────────────────────────────────────────────────────
   deploy-dir:
@@ -40,7 +48,7 @@ inputs:
     required: false
     default: '8.5'
   php-binary:
-    description: PHP CLI on the host. Defaults to cPanel's ea-php binary for php-version.
+    description: PHP CLI on the host. Defaults to cPanel's ea-php binary for php-version, or /usr/bin/php for host-profile linux.
     required: false
     default: ''
   deployment-mode:
@@ -118,11 +126,15 @@ inputs:
     required: false
     default: 'true'
   set-php-handler:
-    description: Write cPanel's handler for php-version into public/.htaccess before upload, unless one is already there.
+    description: >-
+      Write cPanel's handler for php-version into public/.htaccess before upload, unless one is already there.
+      Empty means true for host-profile cpanel; host-profile linux never writes it and refuses true.
     required: false
-    default: 'true'
+    default: ''
   web-memory-limit:
-    description: php_value memory_limit for the LiteSpeed web handler (empty to leave alone). Also the minimum the PHP check enforces.
+    description: >-
+      php_value memory_limit for the LiteSpeed web handler (empty to leave alone). Also the minimum the PHP check
+      enforces. host-profile linux writes nothing; set the PHP-FPM pool's memory_limit on the host instead.
     required: false
     default: 1024M
   webroot-symlink:
@@ -285,9 +297,19 @@ inputs:
 
   # ── Cron ─────────────────────────────────────────────────────────────────────
   install-cron:
-    description: Install this application's cron lines in the account crontab.
+    description: >-
+      Install this application's cron lines in the account crontab. Empty means true for host-profile cpanel;
+      host-profile linux requires an explicit true or false. false leaves the crontab's lines to the host, and
+      atomic mode still pauses this application's lines (and cron-gate-file) while the release changes.
     required: false
-    default: 'true'
+    default: ''
+  cron-gate-file:
+    description: >-
+      Optional account-home path of a marker file that host-managed cron wrappers require before running this
+      application's jobs, e.g. .config/example/cron-enabled. Atomic mode removes it while cron is paused and
+      restores the original when cron is restored; an absent marker is never created. Requires install-cron false.
+    required: false
+    default: ''
   cron-memory-limit:
     description: memory_limit for every managed Artisan cron line, including schedulers and workers (the CLI default on cPanel is 128M).
     required: false
@@ -319,9 +341,20 @@ inputs:
     required: false
     default: Application up
   verify-web-php:
-    description: Fail unless the vhost serves php-version with at least web-memory-limit.
+    description: >-
+      Fail unless the vhost serves php-version with at least web-memory-limit. The probe is a temporary PHP file
+      in public/, so the vhost must execute PHP files there. Empty means true for host-profile cpanel and false
+      for host-profile linux, whose vhosts usually pass only index.php to PHP-FPM.
     required: false
-    default: 'true'
+    default: ''
+  origin-url:
+    description: >-
+      Optional http(s)://IPv4[:port] where the host's own web server answers for site-url, e.g. http://127.0.0.1:8080.
+      When set, the health check and web PHP probe connect only there, under site-url's host name. When empty,
+      cPanel's vhost address, the host's other IPv4 addresses and loopback are tried over https, and a health
+      path with a query string is sent only to cPanel's vhost address.
+    required: false
+    default: ''
 
 outputs:
   ssh-target:
@@ -379,24 +412,70 @@ runs:
         SOURCE_COMMIT: ${{ github.sha }}
         RUN_ID: ${{ github.run_id }}
         RUN_ATTEMPT: ${{ github.run_attempt }}
+        HOST_PROFILE: ${{ inputs.host-profile }}
+        SET_PHP_HANDLER_INPUT: ${{ inputs.set-php-handler }}
+        INSTALL_CRON_INPUT: ${{ inputs.install-cron }}
+        VERIFY_WEB_PHP_INPUT: ${{ inputs.verify-web-php }}
+        CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
+        ORIGIN_URL: ${{ inputs.origin-url }}
         FLAGS: >-
           keep-runtime-storage=${{ inputs.keep-runtime-storage }}
-          set-php-handler=${{ inputs.set-php-handler }}
           run-migrations=${{ inputs.run-migrations }}
           run-auth-manager-migrations=${{ inputs.run-auth-manager-migrations }}
           operational-audit=${{ inputs.operational-audit }}
           runtime-audit=${{ inputs.runtime-audit }}
-          install-cron=${{ inputs.install-cron }}
           allow-unverified-quiescence=${{ inputs.allow-unverified-quiescence }}
-          verify-web-php=${{ inputs.verify-web-php }}
       run: |
         set -euo pipefail
-        for flag in $FLAGS; do
+        # The host profile supplies defaults in this one place; later steps read only the resolved values.
+        case $HOST_PROFILE in
+          cpanel)
+            default_php=/opt/cpanel/ea-php${PHP_VERSION_INPUT//./}/root/usr/bin/php
+            set_php_handler=${SET_PHP_HANDLER_INPUT:-true}
+            install_cron=${INSTALL_CRON_INPUT:-true}
+            verify_web_php=${VERIFY_WEB_PHP_INPUT:-true} ;;
+          linux)
+            default_php=/usr/bin/php
+            set_php_handler=${SET_PHP_HANDLER_INPUT:-false}
+            install_cron=$INSTALL_CRON_INPUT
+            verify_web_php=${VERIFY_WEB_PHP_INPUT:-false}
+            if [ -z "$install_cron" ]; then
+              echo "::error::host-profile linux requires install-cron: false when the host's own cron runs this application (see cron-gate-file), or true for this action to manage its crontab lines." >&2
+              exit 2
+            fi ;;
+          *) echo "::error::host-profile must be 'cpanel' or 'linux', not '$HOST_PROFILE'." >&2; exit 2 ;;
+        esac
+        for flag in $FLAGS set-php-handler="$set_php_handler" install-cron="$install_cron" verify-web-php="$verify_web_php"; do
           case ${flag#*=} in
             true | false) ;;
             *) echo "::error::${flag%%=*} must be 'true' or 'false', not '${flag#*=}'." >&2; exit 2 ;;
           esac
         done
+        if [ "$HOST_PROFILE" = linux ] && [ "$set_php_handler" = true ]; then
+          echo "::error::set-php-handler writes cPanel's handler into public/.htaccess and has no effect with host-profile linux." >&2; exit 2
+        fi
+        if [ -n "$CRON_GATE_FILE" ]; then
+          if [ "$DEPLOYMENT_MODE" != atomic ] || [ "$install_cron" != false ]; then
+            echo '::error::cron-gate-file requires atomic mode and install-cron: false.' >&2; exit 2
+          fi
+          gate_valid=true
+          [[ $CRON_GATE_FILE =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || gate_valid=false
+          case /$CRON_GATE_FILE/ in */./* | */../* | "/$DEPLOY_DIR_INPUT/"* | /.deployments/*) gate_valid=false ;; esac
+          [ "$gate_valid" = true ] || {
+            echo '::error::cron-gate-file must be a plain account-home path outside deploy-dir and .deployments.' >&2; exit 2
+          }
+        fi
+        if [ -n "$ORIGIN_URL" ]; then
+          origin_valid=false
+          if [[ $ORIGIN_URL =~ ^https?://([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(:([0-9]{1,5}))?/?$ ]]; then
+            origin_valid=true
+            port=${BASH_REMATCH[3]:-80}
+            { [ "$((10#$port))" -ge 1 ] && [ "$((10#$port))" -le 65535 ]; } || origin_valid=false
+          fi
+          [ "$origin_valid" = true ] || {
+            echo "::error::origin-url must be http:// or https:// followed by an IPv4 address and optional port, not '$ORIGIN_URL'." >&2; exit 2
+          }
+        fi
         if [ "$OPERATIONAL_AUDIT" = true ] && [ "$DEPLOYMENT_MODE" != atomic ]; then
           echo '::error::operational-audit is only supported in atomic mode.' >&2; exit 2
         fi
@@ -431,7 +510,7 @@ runs:
           [0-9].[0-9] | [0-9].[0-9][0-9]) ;;
           *) echo "::error::php-version must be major.minor, e.g. 8.5, not '$PHP_VERSION_INPUT'." >&2; exit 2 ;;
         esac
-        php=${PHP_BINARY_INPUT:-/opt/cpanel/ea-php${PHP_VERSION_INPUT//./}/root/usr/bin/php}
+        php=${PHP_BINARY_INPUT:-$default_php}
         case $php in
           /*) ;;
           *) echo "::error::php-binary must be an absolute path, not '$php'." >&2; exit 2 ;;
@@ -488,7 +567,13 @@ runs:
             exit 2
           }
         fi
-        echo "php=$php" >>"$GITHUB_OUTPUT"
+        {
+          echo "php=$php"
+          echo "host-profile=$HOST_PROFILE"
+          echo "set-php-handler=$set_php_handler"
+          echo "install-cron=$install_cron"
+          echo "verify-web-php=$verify_web_php"
+        } >>"$GITHUB_OUTPUT"
         if [ "$DEPLOYMENT_MODE" = atomic ]; then
           [[ $SOURCE_COMMIT =~ ^[0-9A-Fa-f]{7,64}$ ]] || { echo "::error::github.sha is not a hexadecimal revision." >&2; exit 2; }
           [[ $RUN_ID =~ ^[0-9]+$ && $RUN_ATTEMPT =~ ^[0-9]+$ ]] || { echo "::error::GitHub run identity is unavailable." >&2; exit 2; }
@@ -502,7 +587,7 @@ runs:
 
     - id: prepared-cron
       name: Render and validate managed cron before deployment
-      if: inputs.install-cron == 'true'
+      if: steps.resolve.outputs.install-cron == 'true'
       shell: bash
       env:
         DEPLOY_DIR: ${{ inputs.deploy-dir }}
@@ -537,11 +622,12 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/scripts/configure-ssh.sh"
 
     - name: Set the web PHP handler in public/.htaccess
+      if: steps.resolve.outputs.host-profile == 'cpanel'
       shell: bash
       env:
         HTACCESS_FILE: public/.htaccess
         PHP_VERSION_WANTED: ${{ inputs.php-version }}
-        SET_HANDLER: ${{ inputs.set-php-handler }}
+        SET_HANDLER: ${{ steps.resolve.outputs.set-php-handler }}
         WEB_MEMORY_LIMIT: ${{ inputs.web-memory-limit }}
       run: bash "$GITHUB_ACTION_PATH/scripts/htaccess.sh"
 
@@ -782,9 +868,12 @@ runs:
         RELEASE_ID: ${{ steps.resolve.outputs.release-id }}
         PHP_BINARY: ${{ steps.resolve.outputs.php }}
         ARTISAN_MEMORY_LIMIT: ${{ inputs.artisan-memory-limit }}
+        CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
       run: |
         set -euo pipefail
-        ssh "$TARGET" "nohup bash -s -- $(printf '%q ' quiesce "$DEPLOY_DIR" "$RELEASE_ID" "$PHP_BINARY" "$ARTISAN_MEMORY_LIMIT")" \
+        arguments=(quiesce "$DEPLOY_DIR" "$RELEASE_ID" "$PHP_BINARY" "$ARTISAN_MEMORY_LIMIT")
+        [ -z "$CRON_GATE_FILE" ] || arguments+=("$CRON_GATE_FILE")
+        ssh "$TARGET" "nohup bash -s -- $(printf '%q ' "${arguments[@]}")" \
           <"$GITHUB_ACTION_PATH/scripts/atomic-release.sh"
 
     - name: Drain processes before persistent conversion
@@ -921,9 +1010,12 @@ runs:
         RELEASE_ID: ${{ steps.resolve.outputs.release-id }}
         PHP_BINARY: ${{ steps.resolve.outputs.php }}
         ARTISAN_MEMORY_LIMIT: ${{ inputs.artisan-memory-limit }}
+        CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
       run: |
         set -euo pipefail
-        ssh "$TARGET" "nohup bash -s -- $(printf '%q ' quiesce "$DEPLOY_DIR" "$RELEASE_ID" "$PHP_BINARY" "$ARTISAN_MEMORY_LIMIT")" \
+        arguments=(quiesce "$DEPLOY_DIR" "$RELEASE_ID" "$PHP_BINARY" "$ARTISAN_MEMORY_LIMIT")
+        [ -z "$CRON_GATE_FILE" ] || arguments+=("$CRON_GATE_FILE")
+        ssh "$TARGET" "nohup bash -s -- $(printf '%q ' "${arguments[@]}")" \
           <"$GITHUB_ACTION_PATH/scripts/atomic-release.sh"
 
     - name: Drain processes before the atomic risk boundary
@@ -1062,7 +1154,7 @@ runs:
           <"$GITHUB_ACTION_PATH/scripts/ensure-passport-keys.sh"
 
     - name: Install this application's cron lines
-      if: inputs.deployment-mode == 'in-place' && inputs.install-cron == 'true'
+      if: inputs.deployment-mode == 'in-place' && steps.resolve.outputs.install-cron == 'true'
       shell: bash
       env:
         TARGET: ${{ steps.ssh.outputs.target }}
@@ -1226,7 +1318,7 @@ runs:
           <"$GITHUB_ACTION_PATH/scripts/atomic-release.sh"
 
     - name: Install the atomic deployment's cron lines
-      if: inputs.deployment-mode == 'atomic' && inputs.install-cron == 'true'
+      if: inputs.deployment-mode == 'atomic' && steps.resolve.outputs.install-cron == 'true'
       shell: bash
       env:
         TARGET: ${{ steps.ssh.outputs.target }}
@@ -1245,7 +1337,7 @@ runs:
           <"$GITHUB_ACTION_PATH/scripts/install-cron.sh"
 
     - name: Restore unmanaged atomic cron lines
-      if: inputs.deployment-mode == 'atomic' && inputs.install-cron == 'false'
+      if: inputs.deployment-mode == 'atomic' && steps.resolve.outputs.install-cron == 'false'
       shell: bash
       env:
         TARGET: ${{ steps.ssh.outputs.target }}
@@ -1265,6 +1357,7 @@ runs:
         SITE_URL: ${{ inputs.site-url }}
         HEALTH_PATH: ${{ inputs.health-path }}
         HEALTH_EXPECT: ${{ inputs.health-expect }}
+        ORIGIN_URL: ${{ inputs.origin-url }}
       run: |
         set -euo pipefail
         case $SITE_URL in
@@ -1281,13 +1374,15 @@ runs:
         # Asked of the host's own web server under the site's name, never through the proxy: a
         # zone rule that challenges the runner's location answers with its own 2xx page, which
         # once counted as healthy without reaching the application (2026-10-05).
+        fetch=("$host" "$base$HEALTH_PATH" 20 "$HEALTH_EXPECT")
+        [ -z "$ORIGIN_URL" ] || fetch+=(any "$ORIGIN_URL")
         raw=$(mktemp)
         body=$(mktemp)
         trap 'rm -f "$raw" "$body"' EXIT
         for attempt in 1 2 3 4; do
           status=unreachable
           found=no
-          if (ulimit -f 512; timeout --signal=KILL 20s ssh "$TARGET" "nohup bash -s -- $(printf '%q ' "$host" "$base$HEALTH_PATH" 20 "$HEALTH_EXPECT")") \
+          if (ulimit -f 512; timeout --signal=KILL 20s ssh "$TARGET" "nohup bash -s -- $(printf '%q ' "${fetch[@]}")") \
               <"$GITHUB_ACTION_PATH/scripts/origin-fetch.sh" >"$raw" 2>/dev/null \
               && [[ $(wc -c <"$raw") -le 263168 ]] \
               && tail -c 1 "$raw" | od -An -tu1 | grep -Eq '^[[:space:]]*10[[:space:]]*$' \
@@ -1357,15 +1452,20 @@ runs:
         DEPLOY_LIVE_COMMIT: ${{ steps.atomic-live-status.outputs.live_commit }}
         DEPLOY_LIVE_STATE: ${{ steps.atomic-live-status.outputs.live_state }}
         DEPLOYMENT_MODE: ${{ inputs.deployment-mode }}
+        DEPLOY_HOST_PROFILE: ${{ steps.resolve.outputs.host-profile }}
+        DEPLOY_INSTALL_CRON: ${{ steps.resolve.outputs.install-cron }}
+        DEPLOY_CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
       run: |
         set -euo pipefail
         [ -f "$SCRIPT" ] || { echo "::error::verification-script '$SCRIPT' does not exist in the checkout." >&2; exit 2; }
         bash "$SCRIPT"
 
     - name: Verify the web handler's PHP version and memory limit
-      if: inputs.verify-web-php == 'true'
+      if: steps.resolve.outputs.verify-web-php == 'true'
       shell: bash
       env:
+        HOST_PROFILE: ${{ steps.resolve.outputs.host-profile }}
+        ORIGIN_URL: ${{ inputs.origin-url }}
         TARGET: ${{ steps.ssh.outputs.target }}
         DEPLOY_DIR: ${{ inputs.deploy-dir }}
         SITE_URL: ${{ inputs.site-url }}
@@ -1428,6 +1528,9 @@ runs:
         DEPLOY_LIVE_COMMIT: ${{ steps.atomic-live-status.outputs.live_commit }}
         DEPLOY_LIVE_STATE: ${{ steps.atomic-live-status.outputs.live_state }}
         DEPLOYMENT_MODE: ${{ inputs.deployment-mode }}
+        DEPLOY_HOST_PROFILE: ${{ steps.resolve.outputs.host-profile }}
+        DEPLOY_INSTALL_CRON: ${{ steps.resolve.outputs.install-cron }}
+        DEPLOY_CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
       run: |
         set -euo pipefail
         [ -f "$SCRIPT" ] || { echo "::error::verification-script '$SCRIPT' does not exist in the checkout." >&2; exit 2; }
@@ -1504,6 +1607,9 @@ runs:
         DEPLOY_LIVE_COMMIT: ${{ steps.atomic-finalize.outputs.live_commit }}
         DEPLOY_LIVE_STATE: ${{ steps.atomic-finalize.outputs.live_state }}
         DEPLOYMENT_MODE: ${{ inputs.deployment-mode }}
+        DEPLOY_HOST_PROFILE: ${{ steps.resolve.outputs.host-profile }}
+        DEPLOY_INSTALL_CRON: ${{ steps.resolve.outputs.install-cron }}
+        DEPLOY_CRON_GATE_FILE: ${{ inputs.cron-gate-file }}
       run: |
         bash "$GITHUB_ACTION_PATH/scripts/run-post-finalize-hook.sh"
 
