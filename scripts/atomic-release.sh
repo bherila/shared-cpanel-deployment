@@ -504,7 +504,13 @@ pause_cron_gate() {
         return 1
     fi
     if [ -f "$path" ] && [ "$(cat "$transaction/cron_gate_state" 2>/dev/null || true)" != present ]; then
-        cp -p -- "$path" "$transaction/cron-gate-original"
+        # The original is the only copy of the operator's marker: never remove it unless the
+        # backup was written and reads back identical.
+        if ! cp -p -- "$path" "$transaction/cron-gate-original" || ! cmp -s -- "$path" "$transaction/cron-gate-original"; then
+            rm -f -- "$transaction/cron-gate-original"
+            echo "::error::Could not back up cron gate ~/$gate; leaving it in place." >&2
+            return 1
+        fi
         write_value cron_gate_state present
     fi
     [ -f "$transaction/cron_gate_state" ] || write_value cron_gate_state absent

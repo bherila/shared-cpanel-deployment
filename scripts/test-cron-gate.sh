@@ -164,6 +164,21 @@ check "a symlinked gate is never followed or removed" test -L "$HOME/$gate" -a "
 bash "$script" finalize app symlink-gate "$php" >/dev/null 2>&1
 check "the refused quiescence recovers to serving" test ! -e "$HOME/app/storage/framework/down"
 
+# A failed backup of the marker leaves the original in place and fails quiescence.
+setup; with_marker; start backup-fails
+cat >"$root/bin/cp" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *cron-gate-original*) exit 1 ;; esac
+exec /bin/cp "$@"
+SH
+chmod +x "$root/bin/cp"
+bash "$script" quiesce app backup-fails "$php" '' "$gate" >/dev/null 2>&1
+check "a failed marker backup fails quiescence" test "$?" -ne 0
+check "a failed marker backup leaves the original marker" marker_restored
+rm -f "$root/bin/cp"
+bash "$script" finalize app backup-fails "$php" >/dev/null 2>&1
+check "the refused quiescence after a failed backup recovers to serving" test ! -e "$HOME/app/storage/framework/down"
+
 # Invalid gate paths are refused before any cron or application change.
 for bad in ../outside /etc/cron-enabled app/cron-enabled .deployments/app/x .config/./x .config/../x 'with space'; do
     setup; with_marker; start invalid
