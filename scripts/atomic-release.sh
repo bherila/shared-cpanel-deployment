@@ -503,6 +503,12 @@ pause_cron_gate() {
         echo "::error::Cron gate ~/$gate must be a regular file, never a symlink." >&2
         return 1
     fi
+    # The restore refuses a marker in a missing or symlinked directory, so removal must too:
+    # a marker that could not be put back is never taken away.
+    if [ -f "$path" ] && { [ ! -d "${path%/*}" ] || [ -L "${path%/*}" ]; }; then
+        echo "::error::The directory of cron gate ~/$gate is missing or a symlink; not removing it." >&2
+        return 1
+    fi
     if [ -f "$path" ] && [ "$(cat "$transaction/cron_gate_state" 2>/dev/null || true)" != present ]; then
         # The original is the only copy of the operator's marker: never remove it unless the
         # backup was written and reads back identical.

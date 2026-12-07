@@ -179,6 +179,16 @@ rm -f "$root/bin/cp"
 bash "$script" finalize app backup-fails "$php" >/dev/null 2>&1
 check "the refused quiescence after a failed backup recovers to serving" test ! -e "$HOME/app/storage/framework/down"
 
+# A marker inside a symlinked directory is refused at removal, as restore would refuse it.
+setup; start symlink-dir
+mkdir -p "$root/elsewhere"; printf 'approved by operator\n' >"$root/elsewhere/cron-enabled"
+rmdir "$HOME/.config/app"; ln -s "$root/elsewhere" "$HOME/.config/app"
+bash "$script" quiesce app symlink-dir "$php" '' "$gate" >/dev/null 2>&1
+check "a marker in a symlinked directory fails quiescence" test "$?" -ne 0
+check "a marker in a symlinked directory is left in place" test -f "$root/elsewhere/cron-enabled"
+bash "$script" finalize app symlink-dir "$php" >/dev/null 2>&1
+check "the refused symlinked-directory quiescence recovers to serving" test ! -e "$HOME/app/storage/framework/down"
+
 # Invalid gate paths are refused before any cron or application change.
 for bad in ../outside /etc/cron-enabled app/cron-enabled .deployments/app/x .config/./x .config/../x 'with space'; do
     setup; with_marker; start invalid
