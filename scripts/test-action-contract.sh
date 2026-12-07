@@ -30,6 +30,9 @@ check "the health check is fetched from the origin, not through the proxy" grep 
 check "the health check no longer curls the public URL from the runner" bash -c '! sed -n "/- id: site-health/,/- id: atomic-live-status/p" "$1" | sed "/^[[:space:]]*#/d" | grep -Eq "(^|[;&[:space:]])curl[[:space:]]"' _ "$action"
 check "the health text is matched in a file, not at the end of a pipe" grep -Fq 'grep -Fq -- "$HEALTH_EXPECT" "$body"' "$action"
 check "the web PHP probe is fetched from the origin" grep -Fq 'origin-fetch.sh' "$here/scripts/verify-web-php.sh"
+profile_default=$(awk '$1 == "host-profile:" { found=1 } found && $1 == "default:" { print $2; exit }' "$action")
+check "existing callers keep the cPanel host profile by default" test "$profile_default" = cpanel
+check "profile defaults are resolved in one step and read from its outputs" bash -c '! grep -Eq "inputs\.(install-cron|set-php-handler|verify-web-php) ==" "$1"' _ "$action"
 check "legacy in-place mode remains an explicit branch" grep -Fq "inputs.deployment-mode == 'in-place'" "$action"
 check "the selected atomic layout is persisted with the remote transaction" grep -Fq '"$ATOMIC_LAYOUT" "${paths[@]}"' "$action"
 

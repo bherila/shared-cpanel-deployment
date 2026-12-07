@@ -203,11 +203,14 @@ answer=$(curl --fail --silent "$DEPLOY_SITE_URL/application-proof")
             "inputs.site-url": "https://example.test", "inputs.health-path": ("/up?token=SECRET_QUERY" if health_query else "/up") if health else "",
             "inputs.verification-script": str(verifier_file) if verifier else "",
             "inputs.health-expect": health_expect,
-            "inputs.verify-web-php": "true" if web else "false", "inputs.php-version": "8.5",
+            "inputs.php-version": "8.5",
             "inputs.web-memory-limit": "invalid" if php == 2 else "1024M", "inputs.artisan-memory-limit": "256M",
             "inputs.atomic-layout": layout, "steps.ssh.outputs.target": "fixture",
             "steps.ssh.outcome": "success", "steps.resolve.outputs.release-id": "fixture",
             "steps.resolve.outputs.php": str(binaries / "php"),
+            # The resolve step owns profile defaults; later steps read only its outputs.
+            "steps.resolve.outputs.host-profile": "cpanel", "steps.resolve.outputs.install-cron": "true",
+            "steps.resolve.outputs.verify-web-php": "true" if web else "false",
             "steps.resolve.outputs.app-dir": ".deployments/app/releases/fixture",
         }
         success, failures, log, before_finalize = True, {}, "", None

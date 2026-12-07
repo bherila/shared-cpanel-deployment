@@ -1,0 +1,1531 @@
+{
+ "atomic-existing-full": {
+  "calls": [
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- begin app 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 21600 3 rollback '' stable-directory storage "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Start the remote atomic transaction"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- capacity app 0123456789ab-123-1 KIB "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Verify remote capacity before atomic upload"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app 0123456789ab-123-1 "
+    ],
+    "stdin": "stdin:326eba21f46cf7ce",
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "rsync": [
+     "-av",
+     "--delete",
+     "--exclude=.env",
+     "--exclude=.deploy-release",
+     "-e",
+     "ssh",
+     "app",
+     "bootstrap",
+     "config",
+     "database",
+     "public",
+     "resources",
+     "routes",
+     "storage",
+     "vendor",
+     "artisan",
+     "composer.json",
+     "composer.lock",
+     "cpanel-deploy:~/.deployments/app/releases/0123456789ab-123-1/"
+    ],
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- preflight app 0123456789ab-123-1 '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Preflight the atomic conversion and host capacity"
+   },
+   {
+    "ssh": [
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ConnectTimeout=10",
+     "-o",
+     "ServerAliveInterval=15",
+     "-o",
+     "ServerAliveCountMax=2",
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Audit existing operational state before quiescence"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/preflight.sh",
+    "step": "Check application prerequisites before atomic mutation"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- prepare app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Prepare shared runtime paths and the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php storage/app/private/oauth .deployments/app/shared 1G "
+    ],
+    "stdin": "ensure-passport-keys.sh",
+    "step": "Ensure Passport signing keys"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- quiesce app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Quiesce an already-versioned atomic deployment"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/quiesce.sh",
+    "step": "Drain processes before the atomic risk boundary"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- risk app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Enter the atomic database-risk boundary"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/pre-migrate.sh",
+    "step": "Run the pre-migrate script"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G config:clear migrate\\ --force "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Clear config and migrate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "assert-no-pending-migrations.sh",
+    "step": "Verify migrations completed"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php storage/app/private/oauth .deployments/app/shared 1G verify "
+    ],
+    "stdin": "ensure-passport-keys.sh",
+    "step": "Verify Passport loads the signing keys from the uploaded application"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/post-deploy.sh",
+    "step": "Run the post-deploy script"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/pre-activate.sh",
+    "step": "Run atomic pre-activation checks"
+   },
+   {
+    "ssh": [
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ConnectTimeout=10",
+     "-o",
+     "ServerAliveInterval=15",
+     "-o",
+     "ServerAliveCountMax=2",
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Audit candidate operational state"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- activate app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Atomically select the candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- refresh-caches app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G config:cache view:clear "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Rebuild caches from the stable atomic path"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/post-activate.sh",
+    "step": "Run the atomic post-activation script"
+   },
+   {
+    "ssh": [
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ConnectTimeout=10",
+     "-o",
+     "ServerAliveInterval=15",
+     "-o",
+     "ServerAliveCountMax=2",
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Audit selected operational state before serving"
+   },
+   {
+    "ssh": [
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ConnectTimeout=10",
+     "-o",
+     "ServerAliveInterval=15",
+     "-o",
+     "ServerAliveCountMax=2",
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 storage selected "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Audit canonical selected runtime paths"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- serve app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Bring the selected atomic release online"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- restore-cron app 0123456789ab-123-1 "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Restore unmanaged atomic cron lines"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /up\\?token=abc 20 Application\\ up "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify site health"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- status app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Read the selected atomic release status"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "umask 022 && cat > \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "stdin:2da22b3b13a6cca6",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /_deploy-php-check-RANDOM.php 20 '' php-runtime "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "rm -f \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- mark-healthy app 0123456789ab-123-1 "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Record that the selected atomic release served healthily"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- commit app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Commit the verified atomic release"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- finalize app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php 1G "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Recover, unlock and report the atomic deployment"
+   },
+   {
+    "ssh": [
+     "-o",
+     "BatchMode=yes",
+     "-o",
+     "ConnectTimeout=10",
+     "-o",
+     "ServerAliveInterval=15",
+     "-o",
+     "ServerAliveCountMax=2",
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 storage finalized "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Audit finalized runtime and transaction state"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 storage generation "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Run read-only post-finalizer diagnostics"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php 1G 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 storage generation "
+    ],
+    "stdin": "operational-audit.sh",
+    "step": "Run read-only post-finalizer diagnostics"
+   }
+  ],
+  "htaccess": "<IfModule mod_rewrite.c>\n    RewriteEngine On\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php85\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php85 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n\n<IfModule LiteSpeed>\n  php_value memory_limit 1024M\n</IfModule>\n",
+  "steps": [
+   [
+    "Resolve and validate inputs",
+    0
+   ],
+   [
+    "Configure SSH",
+    0
+   ],
+   [
+    "Set the web PHP handler in public/.htaccess",
+    0
+   ],
+   [
+    "Start the remote atomic transaction",
+    0
+   ],
+   [
+    "Verify remote capacity before atomic upload",
+    0
+   ],
+   [
+    "Upload the atomic candidate",
+    0
+   ],
+   [
+    "Preflight the atomic conversion and host capacity",
+    0
+   ],
+   [
+    "Audit existing operational state before quiescence",
+    0
+   ],
+   [
+    "Check application prerequisites before atomic mutation",
+    0
+   ],
+   [
+    "Prepare shared runtime paths and the atomic candidate",
+    0
+   ],
+   [
+    "Install and check .env",
+    0
+   ],
+   [
+    "Ensure Passport signing keys",
+    0
+   ],
+   [
+    "Quiesce an already-versioned atomic deployment",
+    0
+   ],
+   [
+    "Drain processes before the atomic risk boundary",
+    0
+   ],
+   [
+    "Enter the atomic database-risk boundary",
+    0
+   ],
+   [
+    "Run the pre-migrate script",
+    0
+   ],
+   [
+    "Clear config and migrate",
+    0
+   ],
+   [
+    "Verify migrations completed",
+    0
+   ],
+   [
+    "Verify Passport loads the signing keys from the uploaded application",
+    0
+   ],
+   [
+    "Run the post-deploy script",
+    0
+   ],
+   [
+    "Run atomic pre-activation checks",
+    0
+   ],
+   [
+    "Audit candidate operational state",
+    0
+   ],
+   [
+    "Atomically select the candidate",
+    0
+   ],
+   [
+    "Rebuild caches from the stable atomic path",
+    0
+   ],
+   [
+    "Run the atomic post-activation script",
+    0
+   ],
+   [
+    "Audit selected operational state before serving",
+    0
+   ],
+   [
+    "Audit canonical selected runtime paths",
+    0
+   ],
+   [
+    "Bring the selected atomic release online",
+    0
+   ],
+   [
+    "Restore unmanaged atomic cron lines",
+    0
+   ],
+   [
+    "Verify site health",
+    0
+   ],
+   [
+    "Read the selected atomic release status",
+    0
+   ],
+   [
+    "Run atomic application-specific live verification",
+    0
+   ],
+   [
+    "Verify the web handler's PHP version and memory limit",
+    0
+   ],
+   [
+    "Record that the selected atomic release served healthily",
+    0
+   ],
+   [
+    "Commit the verified atomic release",
+    0
+   ],
+   [
+    "Recover, unlock and report the atomic deployment",
+    0
+   ],
+   [
+    "Audit finalized runtime and transaction state",
+    0
+   ],
+   [
+    "Run read-only post-finalizer diagnostics",
+    0
+   ]
+  ]
+ },
+ "atomic-first-conversion": {
+  "calls": [
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- begin app 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 21600 3 maintenance '' stable-directory storage "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Start the remote atomic transaction"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- capacity app 0123456789ab-123-1 KIB "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Verify remote capacity before atomic upload"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app 0123456789ab-123-1 "
+    ],
+    "stdin": "stdin:326eba21f46cf7ce",
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "rsync": [
+     "-av",
+     "--delete",
+     "--exclude=.env",
+     "--exclude=.deploy-release",
+     "-e",
+     "ssh",
+     "app",
+     "bootstrap",
+     "config",
+     "database",
+     "public",
+     "resources",
+     "routes",
+     "storage",
+     "vendor",
+     "artisan",
+     "composer.json",
+     "composer.lock",
+     "cpanel-deploy:~/.deployments/app/releases/0123456789ab-123-1/"
+    ],
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- preflight app 0123456789ab-123-1 example.test "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Preflight the atomic conversion and host capacity"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- quiesce app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Quiesce the selected atomic deployment"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php app "
+    ],
+    "stdin": "checkout/hooks/quiesce.sh",
+    "step": "Drain processes before persistent conversion"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- prepare app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Prepare shared runtime paths and the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- risk app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Enter the atomic database-risk boundary"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' config:clear migrate\\ --force "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Clear config and migrate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "assert-no-pending-migrations.sh",
+    "step": "Verify migrations completed"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- activate app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Atomically select the candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- refresh-caches app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' config:cache "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Rebuild caches from the stable atomic path"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app example.test "
+    ],
+    "stdin": "ensure-webroot-symlink.sh",
+    "step": "Ensure the atomic deployment's stable webroot symlink"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- serve app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Bring the selected atomic release online"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app \\*\\ \\*\\ \\*\\ \\*\\ \\*\\ cd\\ \\\"\\$HOME/app\\\"\\ \\&\\&\\ /opt/cpanel/ea-php85/root/usr/bin/php\\ -d\\ memory_limit=1G\\ artisan\\ schedule:run\\ \\>\\ /dev/null\\ 2\\>\\&1\\ #\\ JOB:app-scheduler "
+    ],
+    "stdin": "install-cron.sh",
+    "step": "Install the atomic deployment's cron lines"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /up 20 Application\\ up "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify site health"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- status app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Read the selected atomic release status"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "umask 022 && cat > \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "stdin:2da22b3b13a6cca6",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /_deploy-php-check-RANDOM.php 20 '' php-runtime "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "rm -f \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- commit app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Commit the verified atomic release"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- finalize app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Recover, unlock and report the atomic deployment"
+   }
+  ],
+  "htaccess": "<IfModule mod_rewrite.c>\n    RewriteEngine On\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php85\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php85 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n\n<IfModule LiteSpeed>\n  php_value memory_limit 1024M\n</IfModule>\n",
+  "steps": [
+   [
+    "Resolve and validate inputs",
+    0
+   ],
+   [
+    "Render and validate managed cron before deployment",
+    0
+   ],
+   [
+    "Configure SSH",
+    0
+   ],
+   [
+    "Set the web PHP handler in public/.htaccess",
+    0
+   ],
+   [
+    "Start the remote atomic transaction",
+    0
+   ],
+   [
+    "Verify remote capacity before atomic upload",
+    0
+   ],
+   [
+    "Upload the atomic candidate",
+    0
+   ],
+   [
+    "Preflight the atomic conversion and host capacity",
+    0
+   ],
+   [
+    "Quiesce the selected atomic deployment",
+    0
+   ],
+   [
+    "Drain processes before persistent conversion",
+    0
+   ],
+   [
+    "Prepare shared runtime paths and the atomic candidate",
+    0
+   ],
+   [
+    "Install and check .env",
+    0
+   ],
+   [
+    "Enter the atomic database-risk boundary",
+    0
+   ],
+   [
+    "Clear config and migrate",
+    0
+   ],
+   [
+    "Verify migrations completed",
+    0
+   ],
+   [
+    "Atomically select the candidate",
+    0
+   ],
+   [
+    "Rebuild caches from the stable atomic path",
+    0
+   ],
+   [
+    "Ensure the atomic deployment's stable webroot symlink",
+    0
+   ],
+   [
+    "Bring the selected atomic release online",
+    0
+   ],
+   [
+    "Install the atomic deployment's cron lines",
+    0
+   ],
+   [
+    "Verify site health",
+    0
+   ],
+   [
+    "Read the selected atomic release status",
+    0
+   ],
+   [
+    "Verify the web handler's PHP version and memory limit",
+    0
+   ],
+   [
+    "Commit the verified atomic release",
+    0
+   ],
+   [
+    "Recover, unlock and report the atomic deployment",
+    0
+   ],
+   [
+    "Remove the prepared cron artifact",
+    0
+   ]
+  ]
+ },
+ "atomic-fresh-defaults": {
+  "calls": [
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- begin app 0123456789ab-123-1 0123456789abcdef0123456789abcdef01234567 21600 3 maintenance '' stable-directory storage "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Start the remote atomic transaction"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- capacity app 0123456789ab-123-1 KIB "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Verify remote capacity before atomic upload"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app 0123456789ab-123-1 "
+    ],
+    "stdin": "stdin:326eba21f46cf7ce",
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "rsync": [
+     "-av",
+     "--delete",
+     "--exclude=.env",
+     "--exclude=.deploy-release",
+     "-e",
+     "ssh",
+     "app",
+     "bootstrap",
+     "config",
+     "database",
+     "public",
+     "resources",
+     "routes",
+     "storage",
+     "vendor",
+     "artisan",
+     "composer.json",
+     "composer.lock",
+     "cpanel-deploy:~/.deployments/app/releases/0123456789ab-123-1/"
+    ],
+    "step": "Upload the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- preflight app 0123456789ab-123-1 '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Preflight the atomic conversion and host capacity"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- prepare app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Prepare shared runtime paths and the atomic candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- quiesce app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Quiesce an already-versioned atomic deployment"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- risk app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Enter the atomic database-risk boundary"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' config:clear migrate\\ --force "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Clear config and migrate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- .deployments/app/releases/0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "assert-no-pending-migrations.sh",
+    "step": "Verify migrations completed"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- activate app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Atomically select the candidate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- refresh-caches app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' config:cache "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Rebuild caches from the stable atomic path"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- serve app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Bring the selected atomic release online"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app \\*\\ \\*\\ \\*\\ \\*\\ \\*\\ cd\\ \\\"\\$HOME/app\\\"\\ \\&\\&\\ /opt/cpanel/ea-php85/root/usr/bin/php\\ -d\\ memory_limit=1G\\ artisan\\ schedule:run\\ \\>\\ /dev/null\\ 2\\>\\&1\\ #\\ JOB:app-scheduler "
+    ],
+    "stdin": "install-cron.sh",
+    "step": "Install the atomic deployment's cron lines"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /up 20 Application\\ up "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify site health"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- status app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Read the selected atomic release status"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "umask 022 && cat > \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "stdin:2da22b3b13a6cca6",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /_deploy-php-check-RANDOM.php 20 '' php-runtime "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "rm -f \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- commit app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Commit the verified atomic release"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- finalize app 0123456789ab-123-1 /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "atomic-release.sh",
+    "step": "Recover, unlock and report the atomic deployment"
+   }
+  ],
+  "htaccess": "<IfModule mod_rewrite.c>\n    RewriteEngine On\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php85\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php85 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n\n<IfModule LiteSpeed>\n  php_value memory_limit 1024M\n</IfModule>\n",
+  "steps": [
+   [
+    "Resolve and validate inputs",
+    0
+   ],
+   [
+    "Render and validate managed cron before deployment",
+    0
+   ],
+   [
+    "Configure SSH",
+    0
+   ],
+   [
+    "Set the web PHP handler in public/.htaccess",
+    0
+   ],
+   [
+    "Start the remote atomic transaction",
+    0
+   ],
+   [
+    "Verify remote capacity before atomic upload",
+    0
+   ],
+   [
+    "Upload the atomic candidate",
+    0
+   ],
+   [
+    "Preflight the atomic conversion and host capacity",
+    0
+   ],
+   [
+    "Prepare shared runtime paths and the atomic candidate",
+    0
+   ],
+   [
+    "Install and check .env",
+    0
+   ],
+   [
+    "Quiesce an already-versioned atomic deployment",
+    0
+   ],
+   [
+    "Enter the atomic database-risk boundary",
+    0
+   ],
+   [
+    "Clear config and migrate",
+    0
+   ],
+   [
+    "Verify migrations completed",
+    0
+   ],
+   [
+    "Atomically select the candidate",
+    0
+   ],
+   [
+    "Rebuild caches from the stable atomic path",
+    0
+   ],
+   [
+    "Bring the selected atomic release online",
+    0
+   ],
+   [
+    "Install the atomic deployment's cron lines",
+    0
+   ],
+   [
+    "Verify site health",
+    0
+   ],
+   [
+    "Read the selected atomic release status",
+    0
+   ],
+   [
+    "Verify the web handler's PHP version and memory limit",
+    0
+   ],
+   [
+    "Commit the verified atomic release",
+    0
+   ],
+   [
+    "Recover, unlock and report the atomic deployment",
+    0
+   ],
+   [
+    "Remove the prepared cron artifact",
+    0
+   ]
+  ]
+ },
+ "in-place-defaults": {
+  "calls": [
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app artisan "
+    ],
+    "stdin": "stdin:1e910c0e0ea24382",
+    "step": "Upload with guarded in-place rsync"
+   },
+   {
+    "rsync": [
+     "-av",
+     "--delete",
+     "--exclude=.env",
+     "--exclude=/storage/app/*",
+     "--exclude=/storage/logs/*",
+     "--exclude=/storage/framework/cache/*",
+     "--exclude=/storage/framework/sessions/*",
+     "--exclude=/storage/framework/views/*",
+     "-e",
+     "ssh",
+     "app",
+     "bootstrap",
+     "config",
+     "database",
+     "public",
+     "resources",
+     "routes",
+     "storage",
+     "vendor",
+     "artisan",
+     "composer.json",
+     "composer.lock",
+     "cpanel-deploy:~/app/"
+    ],
+    "step": "Upload with guarded in-place rsync"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' config:clear migrate\\ --force "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Clear config and migrate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "assert-no-pending-migrations.sh",
+    "step": "Verify migrations completed"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' config:cache "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Cache config and run extra Artisan commands"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app \\*\\ \\*\\ \\*\\ \\*\\ \\*\\ cd\\ \\\"\\$HOME/app\\\"\\ \\&\\&\\ /opt/cpanel/ea-php85/root/usr/bin/php\\ -d\\ memory_limit=1G\\ artisan\\ schedule:run\\ \\>\\ /dev/null\\ 2\\>\\&1\\ #\\ JOB:app-scheduler "
+    ],
+    "stdin": "install-cron.sh",
+    "step": "Install this application's cron lines"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /up 20 Application\\ up "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify site health"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "umask 022 && cat > \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "stdin:2da22b3b13a6cca6",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /_deploy-php-check-RANDOM.php 20 '' php-runtime "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "rm -f \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "",
+    "step": "Verify the web handler's PHP version and memory limit"
+   }
+  ],
+  "htaccess": "<IfModule mod_rewrite.c>\n    RewriteEngine On\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php85\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php85 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n\n<IfModule LiteSpeed>\n  php_value memory_limit 1024M\n</IfModule>\n",
+  "steps": [
+   [
+    "Resolve and validate inputs",
+    0
+   ],
+   [
+    "Render and validate managed cron before deployment",
+    0
+   ],
+   [
+    "Configure SSH",
+    0
+   ],
+   [
+    "Set the web PHP handler in public/.htaccess",
+    0
+   ],
+   [
+    "Upload with guarded in-place rsync",
+    0
+   ],
+   [
+    "Install and check .env",
+    0
+   ],
+   [
+    "Clear config and migrate",
+    0
+   ],
+   [
+    "Verify migrations completed",
+    0
+   ],
+   [
+    "Cache config and run extra Artisan commands",
+    0
+   ],
+   [
+    "Install this application's cron lines",
+    0
+   ],
+   [
+    "Verify site health",
+    0
+   ],
+   [
+    "Verify the web handler's PHP version and memory limit",
+    0
+   ],
+   [
+    "Remove the prepared cron artifact",
+    0
+   ]
+  ]
+ },
+ "in-place-migrations-first": {
+  "calls": [
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app "
+    ],
+    "stdin": "stdin:2c5af85b18565c4c",
+    "step": "Upload migrations before application code"
+   },
+   {
+    "rsync": [
+     "-av",
+     "-e",
+     "ssh",
+     "database/migrations/",
+     "cpanel-deploy:~/app/database/migrations/"
+    ],
+    "step": "Upload migrations before application code"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env before migration"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php "
+    ],
+    "stdin": "checkout/hooks/pre-migrate.sh",
+    "step": "Run the pre-migrate script against the previous release"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' config:clear migrate\\ --force "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Migrate before application code"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' "
+    ],
+    "stdin": "assert-no-pending-migrations.sh",
+    "step": "Verify migrations completed before application upload"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app artisan "
+    ],
+    "stdin": "stdin:1e910c0e0ea24382",
+    "step": "Upload with guarded in-place rsync"
+   },
+   {
+    "rsync": [
+     "-av",
+     "--delete",
+     "--exclude=.env",
+     "--exclude=/storage/app/*",
+     "--exclude=/storage/logs/*",
+     "--exclude=/storage/framework/cache/*",
+     "--exclude=/storage/framework/sessions/*",
+     "--exclude=/storage/framework/views/*",
+     "-e",
+     "ssh",
+     "app",
+     "bootstrap",
+     "config",
+     "database",
+     "public",
+     "resources",
+     "routes",
+     "storage",
+     "vendor",
+     "artisan",
+     "composer.json",
+     "composer.lock",
+     "cpanel-deploy:~/app/"
+    ],
+    "step": "Upload with guarded in-place rsync"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app '' REQUIRE:APP_KEY REQUIRE:APP_ENV REQUIRE:APP_URL "
+    ],
+    "stdin": "configure-env.sh",
+    "step": "Install and check .env"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' config:clear "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Clear config and migrate"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app /opt/cpanel/ea-php85/root/usr/bin/php '' config:cache "
+    ],
+    "stdin": "remote-artisan.sh",
+    "step": "Cache config and run extra Artisan commands"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- app \\*\\ \\*\\ \\*\\ \\*\\ \\*\\ cd\\ \\\"\\$HOME/app\\\"\\ \\&\\&\\ /opt/cpanel/ea-php85/root/usr/bin/php\\ -d\\ memory_limit=1G\\ artisan\\ schedule:run\\ \\>\\ /dev/null\\ 2\\>\\&1\\ #\\ JOB:app-scheduler "
+    ],
+    "stdin": "install-cron.sh",
+    "step": "Install this application's cron lines"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /up 20 Application\\ up "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify site health"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "umask 022 && cat > \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "stdin:2da22b3b13a6cca6",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "nohup bash -s -- site.example.test /_deploy-php-check-RANDOM.php 20 '' php-runtime "
+    ],
+    "stdin": "origin-fetch.sh",
+    "step": "Verify the web handler's PHP version and memory limit"
+   },
+   {
+    "ssh": [
+     "cpanel-deploy",
+     "rm -f \"$HOME/app/public/_deploy-php-check-RANDOM.php\""
+    ],
+    "stdin": "",
+    "step": "Verify the web handler's PHP version and memory limit"
+   }
+  ],
+  "htaccess": "<IfModule mod_rewrite.c>\n    RewriteEngine On\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php85\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php85 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n\n<IfModule LiteSpeed>\n  php_value memory_limit 1024M\n</IfModule>\n",
+  "steps": [
+   [
+    "Resolve and validate inputs",
+    0
+   ],
+   [
+    "Render and validate managed cron before deployment",
+    0
+   ],
+   [
+    "Configure SSH",
+    0
+   ],
+   [
+    "Set the web PHP handler in public/.htaccess",
+    0
+   ],
+   [
+    "Upload migrations before application code",
+    0
+   ],
+   [
+    "Install and check .env before migration",
+    0
+   ],
+   [
+    "Run the pre-migrate script against the previous release",
+    0
+   ],
+   [
+    "Migrate before application code",
+    0
+   ],
+   [
+    "Verify migrations completed before application upload",
+    0
+   ],
+   [
+    "Upload with guarded in-place rsync",
+    0
+   ],
+   [
+    "Install and check .env",
+    0
+   ],
+   [
+    "Clear config and migrate",
+    0
+   ],
+   [
+    "Cache config and run extra Artisan commands",
+    0
+   ],
+   [
+    "Install this application's cron lines",
+    0
+   ],
+   [
+    "Verify site health",
+    0
+   ],
+   [
+    "Verify the web handler's PHP version and memory limit",
+    0
+   ],
+   [
+    "Run application-specific live verification",
+    0
+   ],
+   [
+    "Remove the prepared cron artifact",
+    0
+   ]
+  ]
+ }
+}

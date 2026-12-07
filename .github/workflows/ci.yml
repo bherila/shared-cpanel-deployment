@@ -48,6 +48,9 @@ jobs:
       - name: atomic-release.sh harness
         run: bash scripts/test-atomic-release.sh
 
+      - name: Host-managed cron gate harness
+        run: bash scripts/test-cron-gate.sh
+
       - name: Atomic initialization fault and ownership harness
         run: bash scripts/test-atomic-begin-cleanup.sh
 
@@ -94,6 +97,12 @@ jobs:
 
       - name: origin-fetch.sh harness
         run: bash scripts/test-origin-fetch.sh
+
+      - name: Plain Linux loopback origin with real curl
+        run: python3 scripts/test-linux-origin.py
+
+      - name: Host profiles against the v2.7.0 cPanel plan
+        run: python3 scripts/test-host-profile.py
 
       - name: configure-env.sh harness
         run: bash scripts/test-configure-env.sh

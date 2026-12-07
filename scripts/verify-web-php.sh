@@ -16,6 +16,10 @@
 # Fails the deploy when the web handler runs a different PHP major.minor than <php-version>, or a
 # `memory_limit` below <min-memory-limit> (for example 1024M; -1, unlimited, satisfies any minimum).
 #
+# Environment: ORIGIN_URL, when set, is passed to origin-fetch.sh so the probe is fetched only from
+# that address (see origin-fetch.sh). HOST_PROFILE=linux words the hints for nginx and PHP-FPM
+# instead of cPanel and LiteSpeed; it changes nothing else.
+#
 # Exit status: 0 verified; 1 inconclusive (no well-formed answer within the window); 2 usage;
 # 3 definitive (the handler answered, and its runtime is wrong). A deploy may keep a healthy
 # release serving through an inconclusive probe, never through a definitive one.
@@ -84,6 +88,12 @@ site_path=''
 # site_host is the URL's authority, so an explicit port travels with it to origin-fetch.sh.
 [[ $site_host =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "::error::The site URL has an invalid host." >&2; exit 2; }
 
+origin=${ORIGIN_URL:-}
+profile=${HOST_PROFILE:-cpanel}
+case $profile in cpanel | linux) ;; *) echo "::error::HOST_PROFILE must be cpanel or linux." >&2; exit 2 ;; esac
+fetch_tail=(php-runtime)
+[ -z "$origin" ] || fetch_tail+=("$origin")
+
 # The probe's overall retry window in seconds; see the retry loop below.
 window=${WEB_PHP_PROBE_WINDOW:-75}
 [[ $window =~ ^[0-9]+$ ]] || { echo "::error::WEB_PHP_PROBE_WINDOW must be whole seconds." >&2; exit 2; }
@@ -136,7 +146,7 @@ for (( attempt = 1; attempt <= attempts; attempt++ )); do
     fi
     # shellcheck disable=SC2029
     if (ulimit -f 512; timeout --signal=KILL "${request_limit}s" ssh ${ssh_options[@]+"${ssh_options[@]}"} "$target" \
-        "nohup bash -s -- $(printf '%q ' "$site_host" "$site_path/$name" "$request_limit" '' php-runtime)") \
+        "nohup bash -s -- $(printf '%q ' "$site_host" "$site_path/$name" "$request_limit" '' "${fetch_tail[@]}")") \
         <"$here/origin-fetch.sh" >"$raw_file" 2>/dev/null \
         && [[ $(wc -c <"$raw_file") -le 263168 ]] \
         && tail -c 1 "$raw_file" | od -An -tu1 | grep -Eq '^[[:space:]]*10[[:space:]]*$' \
@@ -185,6 +195,9 @@ for (( attempt = 1; attempt <= attempts; attempt++ )); do
     pause=${delays[attempt-1]:-0}
     if [ "$attempt" -eq "$attempts" ] || (( SECONDS + pause + 5 > deadline )); then
         echo "::error::The web PHP probe $reason after $attempt attempts in $(( window - (deadline - SECONDS) ))s ($detail). Check the site's document root, rewrite rules, and proxy/WAF routing; this response does not establish a PHP version." >&2
+        if [ "$profile" = linux ]; then
+            echo "::error::On a plain Linux host the vhost must pass any PHP file under public/ to PHP-FPM for this probe. A vhost that executes only index.php cannot answer it; set verify-web-php: false there." >&2
+        fi
         exit 1
     fi
     echo "::warning::The web PHP probe $reason ($detail); retrying in ${pause}s ($attempt/$attempts)." >&2
@@ -195,7 +208,11 @@ IFS='|' read -r php memory sapi <<<"$answer"
 echo "Web handler: PHP $php, memory_limit=$memory, SAPI $sapi."
 
 if [ "$php" != "$want_php" ]; then
-    echo "::error::The web handler runs PHP '$php', not $want_php. Check the cPanel handler block appended to public/.htaccess." >&2
+    if [ "$profile" = linux ]; then
+        echo "::error::The web handler runs PHP '$php', not $want_php. Check which PHP-FPM pool the vhost passes requests to." >&2
+    else
+        echo "::error::The web handler runs PHP '$php', not $want_php. Check the cPanel handler block appended to public/.htaccess." >&2
+    fi
     exit 3
 fi
 
@@ -206,7 +223,12 @@ if [ -z "$actual" ]; then
 fi
 
 if [ "$actual" != -1 ] && [ "$actual" -lt "$minimum" ]; then
-    echo "::error::The web handler's memory_limit is $memory, below the required $want_memory. On LiteSpeed set" \
-         "'php_value memory_limit $want_memory' inside '<IfModule LiteSpeed>' in public/.htaccess; .user.ini is ignored there." >&2
+    if [ "$profile" = linux ]; then
+        echo "::error::The web handler's memory_limit is $memory, below the required $want_memory. Set" \
+             "'php_admin_value[memory_limit] = $want_memory' in the site's PHP-FPM pool and reload it." >&2
+    else
+        echo "::error::The web handler's memory_limit is $memory, below the required $want_memory. On LiteSpeed set" \
+             "'php_value memory_limit $want_memory' inside '<IfModule LiteSpeed>' in public/.htaccess; .user.ini is ignored there." >&2
+    fi
     exit 3
 fi
