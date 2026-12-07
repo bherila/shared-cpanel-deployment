@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Manage one application's versioned releases on the cPanel host.
+# Manage one application's versioned releases on the host (a cPanel account or a plain Linux account).
 #
 # Usage:
 #   atomic-release.sh begin <app> <release> <commit> <lock-seconds> <retain> <failure-policy> <initial-live-commit> [stable-directory|release-symlink] <path>...
 #   atomic-release.sh capacity <app> <release> <required-kib>
-#   atomic-release.sh quiesce <app> <release> <php>
+#   atomic-release.sh quiesce <app> <release> <php> [memory-limit] [cron-gate]
 #   atomic-release.sh prepare <app> <release> <php>
 #   atomic-release.sh preflight <app> <release> <webroot-name>
 #   atomic-release.sh risk <app> <release> <php>
@@ -476,6 +476,67 @@ filter_app_cron() {
     [ -f "$owned" ] || : >"$owned"
 }
 
+# A host whose own cron wrappers run the application only while a marker file
+# exists is paused by removing that marker, exactly as owned crontab lines are
+# removed: the original is kept in the transaction and put back on restore. A
+# marker that was absent is never created.
+validate_cron_gate() {
+    local gate=$1 part rest
+    [[ $gate =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || return 1
+    rest=$gate
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        case $part in . | ..) return 1 ;; esac
+        [ "$part" != "$rest" ] || break
+        rest=${rest#*/}
+    done
+    case $gate in "$app_name" | "$app_name"/* | .deployments | .deployments/*) return 1 ;; esac
+}
+
+pause_cron_gate() {
+    local gate path
+    read_value cron_gate || return 0
+    gate=$REPLY
+    validate_cron_gate "$gate" || { echo "::error::Recorded cron gate '$gate' is invalid." >&2; return 1; }
+    path="$HOME/$gate"
+    if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
+        echo "::error::Cron gate ~/$gate must be a regular file, never a symlink." >&2
+        return 1
+    fi
+    if [ -f "$path" ] && [ "$(cat "$transaction/cron_gate_state" 2>/dev/null || true)" != present ]; then
+        cp -p -- "$path" "$transaction/cron-gate-original"
+        write_value cron_gate_state present
+    fi
+    [ -f "$transaction/cron_gate_state" ] || write_value cron_gate_state absent
+    rm -f -- "$path"
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        echo "::error::Could not remove cron gate ~/$gate." >&2
+        return 1
+    fi
+}
+
+restore_cron_gate() {
+    local gate path parent temporary
+    read_value cron_gate || return 0
+    gate=$REPLY
+    [ "$(cat "$transaction/cron_gate_state" 2>/dev/null || true)" = present ] || return 0
+    validate_cron_gate "$gate" || { echo "::error::Recorded cron gate '$gate' is invalid." >&2; return 1; }
+    path="$HOME/$gate"
+    if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
+        echo "::error::Cron gate ~/$gate must be a regular file, never a symlink." >&2
+        return 1
+    fi
+    if [ -f "$path" ] && cmp -s -- "$transaction/cron-gate-original" "$path"; then return 0; fi
+    parent=${path%/*}
+    if [ ! -d "$parent" ] || [ -L "$parent" ]; then
+        echo "::error::The directory of cron gate ~/$gate is missing or a symlink; not restoring it." >&2
+        return 1
+    fi
+    temporary=$(mktemp "$parent/.cron-gate.XXXXXX")
+    cp -p -- "$transaction/cron-gate-original" "$temporary"
+    mv -f -- "$temporary" "$path"
+}
+
 pause_cron_impl() {
     local work current kept owned error_file
     work=$(mktemp -d)
@@ -490,6 +551,7 @@ pause_cron_impl() {
         crontab -l | cmp -s - "$kept" || { rm -rf "$work"; echo "::error::Paused crontab did not read back exactly." >&2; return 1; }
     fi
     rm -rf "$work"
+    pause_cron_gate || return 1
     write_value cron_paused true
 }
 
@@ -510,6 +572,7 @@ restore_cron_impl() {
         crontab -l | cmp -s - "$next" || { rm -rf "$work"; echo "::error::Restored crontab did not read back exactly." >&2; return 1; }
     fi
     rm -rf "$work"
+    restore_cron_gate || return 1
     write_value cron_paused false
 }
 
@@ -1091,14 +1154,25 @@ link_persistent_path() {
 }
 
 quiesce() {
-    if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-        echo "usage: ... quiesce <app> <release> <php> [memory-limit]" >&2
+    if [ "$#" -lt 1 ] || [ "$#" -gt 3 ]; then
+        echo "usage: ... quiesce <app> <release> <php> [memory-limit] [cron-gate]" >&2
         exit 2
     fi
-    local php=$1 memory=${2:-} previous root state=0
+    local php=$1 memory=${2:-} gate=${3:-} previous root state=0
     validate_memory_limit "$memory"
+    if [ -n "$gate" ] && ! validate_cron_gate "$gate"; then
+        echo "::error::The cron gate must be a plain account-home path outside the application and .deployments." >&2
+        exit 2
+    fi
     require_owner
     case $(cat "$transaction/phase") in preflight | prepared) ;; *) echo "::error::Read-only preflight must pass before quiescing." >&2; exit 1 ;; esac
+    if [ -n "$gate" ]; then
+        if read_value cron_gate && [ "$REPLY" != "$gate" ]; then
+            echo "::error::This transaction already records a different cron gate." >&2
+            exit 1
+        fi
+        write_value cron_gate "$gate"
+    fi
     read_value previous_target; previous=$REPLY
     prove_previous_identity "$previous" || { echo "::error::Selected real-directory identity changed before quiescence." >&2; exit 1; }
     if [ "$previous" != none ]; then
@@ -1122,6 +1196,7 @@ quiesce() {
     fi
     write_value phase quiesced
     echo "Quiesced $previous: application cron is paused and selected code is in maintenance."
+    if [ -n "$gate" ]; then echo "Cron gate ~/$gate was $(cat "$transaction/cron_gate_state") and is now absent."; fi
 }
 
 prepare() {
@@ -1479,6 +1554,7 @@ restore_cron_command() {
 preserve_cron_recovery() {
     local destination="$recovery_root/$release_id.cron" temporary
     [ -f "$transaction/cron-owned" ] || return 0
+    preserve_cron_gate_recovery || return 1
     if [ -L "$destination" ]; then
         echo "::error::Cron recovery path '$destination' has an unsafe type." >&2
         return 1
@@ -1492,6 +1568,22 @@ preserve_cron_recovery() {
     chmod 600 "$temporary"
     mv -f "$temporary" "$destination"
     echo "Preserved paused application cron for manual recovery at '$destination'."
+}
+
+preserve_cron_gate_recovery() {
+    local destination="$recovery_root/$release_id.cron-gate" temporary gate
+    read_value cron_gate || return 0
+    gate=$REPLY
+    [ "$(cat "$transaction/cron_gate_state" 2>/dev/null || true)" = present ] || return 0
+    if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
+        echo "::error::Cron gate recovery path '$destination' has an unsafe type." >&2
+        return 1
+    fi
+    temporary=$(mktemp "$recovery_root/.${release_id}.cron-gate.XXXXXX")
+    cp -- "$transaction/cron-gate-original" "$temporary"
+    chmod 600 "$temporary"
+    mv -f "$temporary" "$destination"
+    echo "Cron gate ~/$gate stays removed while this release is in maintenance; its original is preserved at '$destination'."
 }
 
 repair_previous_persistence() {

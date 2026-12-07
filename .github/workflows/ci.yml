@@ -48,6 +48,9 @@ jobs:
       - name: atomic-release.sh harness
         run: bash scripts/test-atomic-release.sh
 
+      - name: Host-managed cron gate harness
+        run: bash scripts/test-cron-gate.sh
+
       - name: Atomic initialization fault and ownership harness
         run: bash scripts/test-atomic-begin-cleanup.sh
 
