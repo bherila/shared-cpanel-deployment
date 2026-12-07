@@ -55,7 +55,10 @@ if [ -n "$origin" ]; then
         origin_port=443
         [ "$origin_scheme" = https ] || origin_port=80
     fi
-    [ "$((10#$origin_port))" -ge 1 ] && [ "$((10#$origin_port))" -le 65535 ] || { echo "origin-fetch: invalid origin" >&2; exit 2; }
+    if [ "$((10#$origin_port))" -lt 1 ] || [ "$((10#$origin_port))" -gt 65535 ]; then
+        echo "origin-fetch: invalid origin" >&2
+        exit 2
+    fi
 fi
 
 [[ $authority =~ ^([A-Za-z0-9.-]+)(:([0-9]{1,5}))?$ ]] || { echo "origin-fetch: invalid host" >&2; exit 2; }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The atomic state machine pauses a host-managed cron gate (a marker file the host's own
 # cron wrappers require) exactly as it pauses the application's crontab lines.
-# shellcheck disable=SC2016,SC2329
+# Check helpers are called only through check(), which older ShellCheck reports as SC2317.
+# shellcheck disable=SC2016,SC2317,SC2329
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

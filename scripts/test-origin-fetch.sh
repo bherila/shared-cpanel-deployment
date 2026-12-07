@@ -210,7 +210,7 @@ for case in 'http://127.0.0.1:8080|::127.0.0.1:8080|http' 'http://127.0.0.1|::12
     [ "$(tail -n1 <<<"$out")" = 'ORIGIN-META 200|text/plain' ] || fail "origin $origin answers"
     [ "$(cat "$fixture/connects")" = "$connect" ] || fail "origin $origin connects to $connect"
     [ "$(cat "$fixture/urls")" = "$scheme://site.example.test/up?token=SECRET_QUERY" ] || fail "origin $origin keeps the site's name"
-    [ ! -e "$fixture/resolves" ] && [ ! -e "$fixture/discovered" ] || fail "origin $origin discovers nothing else"
+    if [ -e "$fixture/resolves" ] || [ -e "$fixture/discovered" ]; then fail "origin $origin discovers nothing else"; fi
 done
 echo 'ok - an explicit origin is the only address, with its scheme and port and the site name'
 for bad in localhost http://localhost:80 'http://127.0.0.1:0' 'http://127.0.0.1:65536' 'http://127.0.0.1/up' \
