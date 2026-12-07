@@ -184,7 +184,7 @@ check "a transaction refuses a different gate" test "$?" -ne 0
 setup; with_marker; start no-gate
 bash "$script" quiesce app no-gate "$php" >/dev/null
 check "no gate leaves the marker alone" marker_restored
-check "no gate writes no gate state" test -z "$(find "$HOME/.deployments/app/state/no-gate" -name '*gate*' -print -quit)"
+check "no gate writes no gate state" test -z "$(find "$HOME/.deployments/app/state/no-gate" -mindepth 1 -name '*gate*' -print -quit)"
 bash "$script" finalize app no-gate "$php" >/dev/null
 
 echo "failures: $fails"
