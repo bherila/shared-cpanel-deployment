@@ -9,6 +9,9 @@ runtime data.
 It replaces the deploy YAML that each application used to carry, and the lessons those copies learned
 the hard way are built in rather than remembered.
 
+The same action deploys to a **plain Linux account** (its own web server and PHP-FPM pool, no cPanel
+tools) with `host-profile: linux`; see [Plain Linux host](#plain-linux-host).
+
 Atomic-mode framework probes are CI-tested against Laravel 12 and 13. Those are the supported Laravel
 majors for the versioned release state machine; older applications should remain pinned to a compatible
 action revision or use the explicit in-place escape hatch until upgraded.
@@ -71,12 +74,13 @@ implicit behavior change.
 |---|---|---|
 | **Connection** | | |
 | `ssh-host`, `ssh-username`, `ssh-private-key`, `ssh-known-hosts` | required | Host keys are never trusted on first use. |
+| `host-profile` | `cpanel` | `cpanel` or `linux`. The profile only changes defaults, resolved in one place: `php-binary`, `set-php-handler`, `verify-web-php` and `install-cron`, plus whether `public/.htaccess` is touched. See [Plain Linux host](#plain-linux-host). |
 | `ssh-alias` | `cpanel-deploy` | Returned as the `ssh-target` output for your own steps. Every call through the alias shares one multiplexed connection (`ControlMaster auto`, `ControlPersist 15m`), so a deploy authenticates once instead of tripping a host's per-source connection-rate limit partway through. |
 | **Application** | | |
 | `deploy-dir` | required | Plain directory name under the account home. Never a webroot. |
 | `site-url` | required | https URL whose host names the site for the health and PHP checks. Each origin request has one deadline covering SSH, local address discovery and HTTP. Both are fetched from the host's own web server under that name (`curl --resolve` to its own addresses, over SSH), not through any proxy or CDN in front of it, so a proxy rule that challenges the runner's location cannot answer for the application. |
 | `php-version` | `8.5` | Web handler, CLI binary and the PHP check. |
-| `php-binary` | `/opt/cpanel/ea-php85/root/usr/bin/php` | Derived from `php-version`. cPanel's default `php` is older. |
+| `php-binary` | `/opt/cpanel/ea-php85/root/usr/bin/php` | Derived from `php-version`. cPanel's default `php` is older. `host-profile: linux` defaults to `/usr/bin/php`. |
 | `deployment-mode` | `atomic` | Safe v2 versioned releases. `in-place` is the explicit v1 escape hatch. |
 | `atomic-layout` | `stable-directory` | Keeps `~/<deploy-dir>` real for cPanel/LiteSpeed. `release-symlink` is the v2.0 compatibility layout for proven hosts. |
 | `persistent-paths` | `storage` | Runtime files or directories shared by atomic releases; declare every server-authoritative path. |
@@ -89,8 +93,8 @@ implicit behavior change.
 | `paths` | the standard Laravel tree | Newline-separated, relative to the checkout. |
 | `excludes` | — | Extra rsync excludes, e.g. an application data directory under `storage/app`. |
 | `keep-runtime-storage` | `true` | In-place mode only. Atomic mode shares `persistent-paths`. |
-| `set-php-handler` | `true` | |
-| `web-memory-limit` | `1024M` | Empty leaves `.htaccess` alone (the PHP check then requires 128M). |
+| `set-php-handler` | `true` (cpanel) | `host-profile: linux` never writes `.htaccess` and refuses `true`. |
+| `web-memory-limit` | `1024M` | Empty leaves `.htaccess` alone (the PHP check then requires 128M). With `host-profile: linux` it is only the PHP check's minimum; set the pool's `memory_limit` on the host. |
 | `webroot-symlink` | — | e.g. `ucadmin.example.com` → `<deploy-dir>/public`. A real directory there fails; it is never deleted. |
 | **.env** | | |
 | `env-source` | — | File under the account home installed as `.env` (600) each deploy, e.g. `.config/svc/deployment.env`. |
@@ -119,7 +123,8 @@ implicit behavior change.
 | `pre-activate-script` | — | Final atomic candidate check. Gets `<candidate-path> <php> <stable-path>`. |
 | `post-activate-script` | — | Stable-path work after selection and before `artisan up`. It must leave Laravel down and must not start cron/workers. Gets `<stable-path> <php> <candidate-path>`. |
 | **Cron** | | |
-| `install-cron` | `true` | |
+| `install-cron` | `true` (cpanel) | `host-profile: linux` requires an explicit `true` or `false`. `false` installs nothing; atomic mode still pauses this application's own crontab lines (and `cron-gate-file`) around the release change and restores them afterwards. |
+| `cron-gate-file` | — | Account-home path of a marker file that host-managed cron wrappers require, e.g. `.config/example/cron-enabled`. Atomic mode removes it while cron is paused and restores the original; an absent marker is never created. Requires `install-cron: false`. |
 | `cron-memory-limit` | `1G` | Applied to every managed Artisan scheduler and worker line that does not set an explicit limit. The cPanel CLI default is 128M. |
 | `scheduler-log` | `/dev/null` | Or a path inside the application, e.g. `storage/logs/scheduler.log` (appended). |
 | `cron-lines` | the scheduler line | Replaces the default. Each must `cd "$HOME/<deploy-dir>"` and end in `# JOB:<id>`. Artisan lines inherit `cron-memory-limit`. |
@@ -128,10 +133,11 @@ implicit behavior change.
 | `operational-audit` | `false` | Bounded read-only migration and aggregate queue audits; backlog need not be empty. |
 | `runtime-audit` | `false` | Canonical runtime paths before serving and serving/lock/inventory/database proof after finalization; atomic stable-directory only. |
 | `post-finalize-script` | — | Runner-side read-only diagnostic after successful finalization, with finalizer `DEPLOY_*` status. |
-| `health-path` | `/up` | Empty skips. Paths with a query are fetched only from the domain’s cPanel binding; missing bindings fail without sending credentials to fallback vhosts. Query values are omitted from health logs. |
+| `health-path` | `/up` | Empty skips. Without `origin-url`, paths with a query are fetched only from the domain’s cPanel binding; missing bindings fail without sending credentials to fallback vhosts. Query values are omitted from health logs. |
 | `health-expect` | `Application up` | Complete origin response bodies are limited to 256 KiB; PHP runtime records are limited to 512 bytes. Text the health body must contain; empty accepts any 2xx. A proxy's challenge or error page is a 2xx too, so keep it set. |
-| `verify-web-php` | `true` | The fetch retry budget is 75 seconds including SSH and host discovery. Probe creation and cleanup each have a separate 20-second SSH bound. Complete wrong-runtime responses fail definitively; HTML from another host address is skipped. |
-| `verification-script` | — | Runner-side live checks after `artisan up`, with deployment details in `DEPLOY_*`. |
+| `origin-url` | — | `http(s)://<IPv4>[:port]` where the host's own web server answers for `site-url`, e.g. `http://127.0.0.1:8080`. When set, the health check and PHP probe connect only there (`curl --connect-to`), keeping `site-url`'s host name in the request and TLS SNI; no address is discovered, and a health query may be sent there. |
+| `verify-web-php` | `true` (cpanel), `false` (linux) | The probe is a temporary PHP file under `public/`, so the vhost must execute PHP files there. The fetch retry budget is 75 seconds including SSH and host discovery. Probe creation and cleanup each have a separate 20-second SSH bound. Complete wrong-runtime responses fail definitively; HTML from another host address is skipped. |
+| `verification-script` | — | Runner-side live checks after `artisan up`, with deployment details in `DEPLOY_*`, including `DEPLOY_HOST_PROFILE`, `DEPLOY_INSTALL_CRON` and `DEPLOY_CRON_GATE_FILE` so a verifier can skip crontab expectations the host owns. |
 
 Configured hook files must exist and be readable in the checkout before SSH setup.
 When cron installation is enabled, the action renders and validates the complete managed
@@ -461,6 +467,102 @@ assertion, config caching, Passport key generation, and every command in `artisa
 Leave `BRANDING_SOURCE` empty for the application's default theme. When set, point it at a directory
 such as `.config/identity/branding`; keep the canonical files there rather than inside the rsync target.
 
+## Plain Linux host
+
+`host-profile: linux` targets a Linux account that is not managed by cPanel: a web server such as nginx
+in front of a PHP-FPM pool that runs as the account, a system PHP CLI, and the usual coreutils. The
+atomic release machinery, persistent paths, hooks, audits, recovery and reporting are identical to
+the cPanel profile; only host-specific defaults change, and they are resolved once in the action's
+first step:
+
+| | `cpanel` | `linux` |
+|---|---|---|
+| `php-binary` default | `/opt/cpanel/ea-php<ver>/root/usr/bin/php` | `/usr/bin/php` |
+| `public/.htaccess` | cPanel handler and LiteSpeed `memory_limit` appended | never touched; `set-php-handler: true` is refused |
+| `verify-web-php` default | `true` | `false` |
+| `install-cron` default | `true` | none: say `true` or `false` |
+| Error hints | cPanel handler, LiteSpeed `php_value` | PHP-FPM pool, `php_admin_value` |
+
+`origin-url` and `cron-gate-file` work with either profile.
+
+### Prerequisites
+
+- The SSH user is the account that owns `~/<deploy-dir>` and `~/.deployments/<deploy-dir>`, and the
+  PHP-FPM pool serving the site runs as (or can read) that account. The web server's document root is
+  `~/<deploy-dir>/public`; with the default `stable-directory` layout that path never changes.
+- `bash`, GNU coreutils (`stat -c`, `mv -T`, `timeout`), `flock`, `rsync`, `curl` and a `crontab`
+  command for the account. Atomic mode always takes the crontab lock and pauses lines that
+  `cd "$HOME/<deploy-dir>"`, even when `install-cron` is `false`.
+- No sudo is needed. PHP-FPM is not reloaded: with `opcache.validate_timestamps=1` (the default) new
+  code is picked up because files are replaced under the same path. If the pool disables timestamp
+  validation, reload it from `post-activate-script`, which runs while the release is still in
+  maintenance; that needs whatever reload permission the host grants the account.
+- The health check needs a way to reach the vhost from the host itself. If the web server listens
+  only on loopback, on plain HTTP behind a tunnel, or on an address `hostname -I` does not report,
+  set `origin-url`.
+- The web PHP probe needs a vhost that passes any `public/*.php` to PHP-FPM. A vhost that executes
+  only `index.php` (Laravel's recommended configuration) returns 404 for the probe, so leave
+  `verify-web-php` off there and prove the runtime with `preflight-script` and `verification-script`.
+
+### Cron owned by the host
+
+Some hosts install the account crontab themselves: one line per job calling a wrapper that exits
+without doing anything unless a marker file such as `~/.config/<app>/cron-enabled` exists (and the
+application is present). Use `install-cron: false` so the action never writes those lines, and
+`cron-gate-file` so atomic deployments pause them: the marker is removed (and its bytes and mode kept in
+the transaction) before maintenance, and put back exactly when cron would be restored. A failure that
+leaves the release in maintenance keeps it removed and preserves the original as
+`~/.deployments/<deploy-dir>/recovery/<release-id>.cron-gate`, next to any paused crontab lines. A
+marker that was absent stays absent: deploying never enables cron. Wrapper lines that do not name
+the application directory are not otherwise touched.
+
+Verification hooks receive `DEPLOY_INSTALL_CRON=false` and `DEPLOY_CRON_GATE_FILE`, so checks that
+expect managed `# JOB:` lines can assert the host's lines and gate instead.
+
+### Inputs for a plain Linux host
+
+```yaml
+- uses: bherila/shared-cpanel-deployment@<full commit sha>
+  with:
+    host-profile: linux
+    ssh-host: ${{ secrets.SSH_HOST }}
+    ssh-username: ${{ secrets.SSH_USERNAME }}
+    ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+    ssh-known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+    deploy-dir: example-laravel
+    site-url: https://app.example.test
+    origin-url: http://127.0.0.1:80        # where the host's own web server answers
+    php-version: '8.5'                     # php-binary defaults to /usr/bin/php
+    env-source: .config/example/deployment.env
+    install-cron: false                    # the host owns the crontab lines
+    cron-gate-file: .config/example/cron-enabled
+    web-memory-limit: 1G                   # only used if verify-web-php is turned on
+    quiesce-script: scripts/deploy/quiesce.sh
+    verification-script: scripts/deploy/verify-live.sh
+```
+
+### Migration checklist from cPanel
+
+1. Prepare the host: account, document root `~/<deploy-dir>/public`, PHP-FPM pool with the
+   `memory_limit` the application needs, `env-source` file, database and cache services, and the
+   host's cron wrappers with their marker absent.
+2. Pin the release that has `host-profile`, then add `host-profile: linux` and set `install-cron`
+   explicitly. Remove `set-php-handler`; a `php-binary` pointing at `/opt/cpanel/...` must go too.
+3. Point `ssh-*` secrets at the new account and its pinned host key.
+4. Set `origin-url` if the vhost is not reachable over HTTPS on one of the host's own addresses.
+5. Decide `verify-web-php` from the vhost configuration (see Prerequisites).
+6. Move cron: either keep `install-cron: true` (the action writes `cd "$HOME/<deploy-dir>"` lines with
+   `/usr/bin/php`), or use the host's wrappers with `install-cron: false` and `cron-gate-file`. Never
+   both, or the scheduler runs twice. Update verifiers that read `crontab -l` to branch on
+   `DEPLOY_INSTALL_CRON`.
+7. A first deployment to an empty account is a fresh install: no `initial-live-commit`, no quiescence
+   requirement. Data copied from the old host belongs in `persistent-paths` locations under
+   `~/.deployments/<deploy-dir>/shared/` before that deployment.
+8. Keep the old host's cron and writers stopped once the new host is authoritative, and create the
+   cron marker only after that.
+9. Orphan recovery (`recover-orphan`) has no profile: pass `php-binary: /usr/bin/php`, and remove the
+   cron marker yourself first, because its `cron=paused` check reads only the crontab.
+
 ## Migrating an existing deploy job to v2
 
 Before repinning, inventory every server-authoritative regular file and directory. Keep `storage` and
@@ -617,6 +719,9 @@ bash scripts/test-rsync-migrations.sh
 bash scripts/test-htaccess.sh
 bash scripts/test-verify-web-php.sh
 bash scripts/test-origin-fetch.sh
+python3 scripts/test-linux-origin.py
+python3 scripts/test-host-profile.py
+bash scripts/test-cron-gate.sh
 bash scripts/test-configure-env.sh
 bash scripts/test-assert-no-pending-migrations.sh
 bash scripts/test-remote-artisan.sh
@@ -633,6 +738,16 @@ The real Laravel 12/13 harness also runs the orphan recovery integration against
 temporary managed application, including actual local HTTP application identity,
 generated cache isolation, direct rollback with broken bootstrap, and a later normal
 deployment. Never run its deliberately failed migration scenario against production.
+
+`python3 scripts/test-host-profile.py` runs every composite step against a recording SSH and rsync and
+requires the cPanel profile to send exactly the plans recorded from v2.7.0 in
+`scripts/fixtures/cpanel-plans.json` (remote command lines, the scripts fed to them, rsync arguments and
+`public/.htaccess`). A deliberate cPanel change regenerates that file from the new tree, as the test's
+docstring describes, and the diff shows exactly what callers will see change.
+
+`python3 scripts/test-linux-origin.py` drives `origin-fetch.sh` and `verify-web-php.sh` with real curl
+against a loopback nginx-like server (name-based vhost, plain HTTP and TLS, `index.php`-only and
+PHP-file routing).
 
 Release by tagging `vX.Y.Z`; callers pin the tag's commit SHA.
 

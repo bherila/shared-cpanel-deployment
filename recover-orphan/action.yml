@@ -26,7 +26,7 @@ inputs:
     description: Exact newline-separated managed persistent paths including storage
     default: storage
   php-binary:
-    description: Absolute cPanel PHP binary (Laravel 12 or 13 compatible)
+    description: Absolute PHP CLI binary (Laravel 12 or 13 compatible); /usr/bin/php on a plain Linux host
     default: /opt/cpanel/ea-php85/root/usr/bin/php
   artisan-memory-limit:
     description: Finite bound from 1M through 1024M or 1G
