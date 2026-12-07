@@ -179,4 +179,46 @@ if grep -Fq ORIGIN-META "$fixture/read-failure"; then fail 'failed read claimed 
 rm "$fixture/bin/cat"
 echo 'ok - failed response copy or final read never appends a success record'
 
+# An explicit origin is the only server asked: no discovery, its scheme and port, the site's name.
+for discovery in uapi hostname; do
+    cat >"$fixture/bin/$discovery" <<'MOCK'
+#!/usr/bin/env bash
+touch "$FIXTURE/discovered"
+exit 0
+MOCK
+done
+cat >"$fixture/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        http://* | https://*) printf '%s\n' "$1" >>"$FIXTURE/urls" ;;
+        --output) output=$2; shift ;;
+        --resolve) printf '%s\n' "$2" >>"$FIXTURE/resolves"; shift ;;
+        --connect-to) printf '%s\n' "$2" >>"$FIXTURE/connects"; shift ;;
+    esac
+    shift
+done
+printf 'Application up' >"$output"; printf '200|text/plain'
+MOCK
+chmod +x "$fixture/bin/"*
+for case in 'http://127.0.0.1:8080|::127.0.0.1:8080|http' 'http://127.0.0.1|::127.0.0.1:80|http' \
+            'https://203.0.113.10/|::203.0.113.10:443|https' 'https://203.0.113.10:8443|::203.0.113.10:8443|https'; do
+    IFS='|' read -r origin connect scheme <<<"$case"
+    rm -f "$fixture/discovered" "$fixture/resolves" "$fixture/connects" "$fixture/urls"
+    out=$(bash "$here/origin-fetch.sh" site.example.test '/up?token=SECRET_QUERY' 5 'Application up' any "$origin")
+    [ "$(tail -n1 <<<"$out")" = 'ORIGIN-META 200|text/plain' ] || fail "origin $origin answers"
+    [ "$(cat "$fixture/connects")" = "$connect" ] || fail "origin $origin connects to $connect"
+    [ "$(cat "$fixture/urls")" = "$scheme://site.example.test/up?token=SECRET_QUERY" ] || fail "origin $origin keeps the site's name"
+    [ ! -e "$fixture/resolves" ] && [ ! -e "$fixture/discovered" ] || fail "origin $origin discovers nothing else"
+done
+echo 'ok - an explicit origin is the only address, with its scheme and port and the site name'
+for bad in localhost http://localhost:80 'http://127.0.0.1:0' 'http://127.0.0.1:65536' 'http://127.0.0.1/up' \
+           'ftp://127.0.0.1' 'http://[::1]:80' 'http://127.0.0.1:80 -k'; do
+    : >"$fixture/urls"
+    if bash "$here/origin-fetch.sh" site.example.test /up 5 '' any "$bad" >/dev/null 2>&1; then fail "rejects origin '$bad'"; fi
+    [ ! -s "$fixture/urls" ] || fail "a rejected origin '$bad' sent a request"
+done
+echo 'ok - malformed origins are refused before any request'
+
 ORIGIN_REAL_CURL="$actual_curl" python3 "$here/test-origin-response-limits.py"
