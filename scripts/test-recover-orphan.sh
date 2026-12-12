@@ -76,6 +76,10 @@ SH
 #!/usr/bin/env bash
 [[ $1 == -l ]] || exit 99
 [[ ${CASE_FAILURE:-} != cron-read ]] || { echo 'private cron failure' >&2; exit 2; }
+if [[ ${CASE_FAILURE:-} == pause-cleanup ]]; then
+    echo "$FIXTURE_OWNER_PID" >"$FIXTURE_ROOT/holding"
+    read -r -t 7 answer <"$FIXTURE_ROOT/gate" && [[ $answer == continue ]] || exit 2
+fi
 cat "$FIXTURE_ROOT/cron"
 SH
     cat >"$root/bin/curl" <<'SH'
@@ -90,14 +94,14 @@ run() {
     [[ ${1:-resume} != restore ]] || verifier=-
     env HOME="$task_home" FIXTURE_ROOT="$root" CASE_FAILURE="$failure" PATH="$root/bin:$PATH" \
         bash -c 'export FIXTURE_OWNER_PID=$$; exec bash "$@"' sh "$bundle/recover-orphan-remote.sh" \
-        "${1:-resume}" app selected-1 "$commit" "$token" storage "$php" 256M \
-        https://example.test/up selected-maintenance-source-config true "$verifier" >"$root/output" 2>&1
+        "${1:-resume}" app selected-1 "$commit" "$token" storage "${fixture_php:-$php}" 256M \
+        https://example.test/up selected-maintenance-source-config true "$verifier" >"$root/${2:-output}" 2>&1
 }
 state() {
     if [[ $1 == initialize ]]; then
-        env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" inspect app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >/dev/null
+        env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" 9<"$control" inspect app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >/dev/null
     fi
-    env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" "$1" app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >"$root/state-output" 2>&1
+    env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" 9<"$control" "$1" app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >"$root/state-output" 2>&1
 }
 preserved() {
     cmp -s "$stable/.env" "$root/original-env" && cmp -s "$root/cron" "$root/original-cron" \
@@ -128,7 +132,7 @@ done
 setup
 state inspect
 mkdir "$control/deploy.lock"; printf 'competing-deployment\n' >"$control/deploy.lock/owner"
-if env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" initialize app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >"$root/state-output" 2>&1; then exit 1; fi
+if env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" 9<"$control" initialize app selected-1 "$commit" "$token" storage "$bundle/preflight-record.json" >"$root/state-output" 2>&1; then exit 1; fi
 [[ ! -e $root/framework-owned && $(cat "$control/deploy.lock/owner") == competing-deployment ]]
 pass 'a competing deployment after filesystem preflight prevents every provider bootstrap'
 for mutation in metadata marker state alias unsafe uncertainty releases-uncertainty; do
@@ -143,7 +147,7 @@ for mutation in metadata marker state alias unsafe uncertainty releases-uncertai
         releases-uncertainty) mkdir "$control/releases/.begin-cleanup-foreign-1-candidate" ;;
     esac
     if [[ $mutation == unsafe ]]; then
-        if env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" inspect app selected-1 "$commit" "$token" $'storage\npublic/build/assets' >"$root/output" 2>&1; then exit 1; fi
+        if env HOME="$task_home" "$php" "$bundle/recover-orphan-state.php" 9<"$control" inspect app selected-1 "$commit" "$token" $'storage\npublic/build/assets' >"$root/output" 2>&1; then exit 1; fi
     else reject; fi
     [[ ! -e $control/deploy.lock && ! -e $control/recovery/$token ]]
     pass "ambiguous $mutation is refused before acquiring a lock"
@@ -195,6 +199,8 @@ setup; failure=kill-up
 reject
 [[ ! -e $stable/storage/framework/down && -d $control/deploy.lock ]]
 failure=''
+# The PHP child may still be exiting when the killed shell is reaped.
+flock -w 3 "$control" true
 run restore
 restored
 pass 'SIGKILL after up requires explicit token restore and exact direct marker restoration'
@@ -301,4 +307,94 @@ rm "$control/deploy.lock/owner"
 if run restore; then exit 1; fi
 [[ -d $control/deploy.lock && ! -e $control/deploy.lock/owner ]]
 pass 'unpersisted inode initialization window retains its uncertain lock'
+for fault in cron-read lease-inspection unlock; do
+    setup
+    state initialize
+    failure=$fault
+    fixture_php="$root/bin/php-fixture"
+    cat >"$fixture_php" <<'SH'
+#!/usr/bin/env bash
+if [[ $8 == release-down ]]; then
+    case $CASE_FAILURE in
+        lease-inspection) exec 9<&- ;;
+        unlock) exec php -d disable_functions=rmdir "$@" ;;
+    esac
+fi
+exec php "$@"
+SH
+    chmod +x "$fixture_php"
+    if run restore; then exit 1; fi
+    [[ -d $control/deploy.lock ]]
+    cmp "$stable/storage/framework/down" "$root/original-down"
+    grep -Fq 'lock=retained' "$root/output"
+    if [[ $fault == unlock ]]; then
+        [[ ! -e $control/deploy.lock/owner ]]
+    else
+        [[ $(cat "$control/deploy.lock/owner") == "$token" ]]
+    fi
+    unset fixture_php
+    failure=''
+    run restore
+    restored
+    cp "$control/recovery/$token/record.json" "$root/completed"
+    if run restore; then exit 1; fi
+    cmp "$root/completed" "$control/recovery/$token/record.json"
+    restored
+    pass "same-token retry after $fault re-proves ownership and cannot replay completed cleanup"
+done
+for prior in live killed; do
+    setup
+    state initialize
+    # Park the real cleanup path between restoring maintenance and releasing
+    # deploy.lock. The cron child must keep the lease if its supervisor dies.
+    mkfifo "$root/gate"
+    exec 8<>"$root/gate"
+    failure=pause-cleanup
+    run restore first &
+    cleanup_pid=$!
+    for ((i=0; i<300; i++)); do
+        [[ ! -s $root/holding ]] || break
+        sleep 0.01
+    done
+    [[ -s $root/holding ]]
+    if [[ $prior == killed ]]; then
+        kill -KILL "$(cat "$root/holding")"
+        if wait "$cleanup_pid"; then exit 1; fi
+    fi
+    failure=''
+    record="$control/recovery/$token/record.json"
+    original=$(stat -c '%d:%i' "$record")
+    if run restore; then exit 1; fi
+    if state release-down; then exit 1; fi
+    [[ $(stat -c '%d:%i' "$record") == "$original" && $(cat "$control/deploy.lock/owner") == "$token" ]]
+    printf 'continue\n' >&8
+    exec 8>&-
+    if [[ $prior == live ]]; then
+        wait "$cleanup_pid"
+        grep -Fq 'result=restored' "$root/first"
+    else
+        flock -w 3 "$control" true
+        run restore
+    fi
+    restored
+    pass "simultaneous retry cannot mutate or release while $prior supervisor's cleanup child holds lease"
+done
+for ambiguity in legacy unknown-phase replaced-lock; do
+    setup
+    state initialize
+    record="$control/recovery/$token/record.json"
+    case $ambiguity in
+        legacy) sed -i 's/"version":2/"version":1/' "$record" ;;
+        unknown-phase) sed -i 's/"phase":"owned"/"phase":"unknown"/' "$record" ;;
+        replaced-lock)
+            mv "$control/deploy.lock" "$control/old-lock"
+            mkdir "$control/deploy.lock"
+            printf '%s\n' "$token" >"$control/deploy.lock/owner" ;;
+    esac
+    cp "$record" "$root/before"
+    if run restore; then exit 1; fi
+    cmp "$record" "$root/before"
+    [[ $(cat "$control/deploy.lock/owner") == "$token" ]]
+    pass "same-token retry preserves ambiguous $ambiguity evidence"
+done
 echo "orphan recovery checks: $checks"

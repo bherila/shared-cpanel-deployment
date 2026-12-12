@@ -5,12 +5,16 @@ declare(strict_types=1);
 final class OrphanRecoveryState
 {
     private const RECORD_BOUND = 1024 * 1024;
+    // Version 1 sessions did not hold a lease. Only restore with the same pinned action.
+    private const RECORD_VERSION = 2;
     public readonly string $stable;
     public readonly string $control;
     public readonly string $lock;
     public readonly string $record;
     public readonly string $storage;
     public readonly string $home;
+    /** @var resource */
+    private $lease;
 
     public function __construct(
         public readonly string $app,
@@ -34,6 +38,22 @@ final class OrphanRecoveryState
         $this->lock = $this->control.'/deploy.lock';
         $this->record = $this->control.'/recovery/'.$token;
         $this->storage = $this->control.'/shared/storage';
+
+        // Duplicate the inherited descriptor, never reopen the pathname to
+        // claim a different inode. Linux flock is tied to the open description.
+        $this->lease = fopen('php://fd/9', 'r');
+        if (!$this->lease || !flock($this->lease, LOCK_EX | LOCK_NB)) {
+            throw new RuntimeException;
+        }
+        $this->assertLease();
+    }
+
+    private function assertLease(): void
+    {
+        $stat = fstat($this->lease);
+        if (!$stat || [$stat['dev'], $stat['ino']] !== self::directory($this->control)) {
+            throw new RuntimeException;
+        }
     }
 
     public static function directory(string $path): array
@@ -61,6 +81,7 @@ final class OrphanRecoveryState
 
     private function roots(): array
     {
+        $this->assertLease();
         $roots = [];
         foreach ([$this->home, $this->home.'/.deployments', $this->control,
             $this->control.'/releases', $this->control.'/state', $this->control.'/shared',
@@ -167,7 +188,7 @@ final class OrphanRecoveryState
         if (file_exists($this->lock) || is_link($this->lock)) {
             throw new RuntimeException;
         }
-        return ['version' => 1, 'app' => $this->app, 'release' => $this->release,
+        return ['version' => self::RECORD_VERSION, 'app' => $this->app, 'release' => $this->release,
             'commit' => $this->commit, 'token' => $this->token, 'persistent' => $this->persistent,
             'roots' => $roots, 'identity' => $identity, 'down' => $this->marker('down'),
             'rendered' => $this->marker('maintenance.php', true), 'phase' => 'prepared', 'lock' => null];
@@ -230,7 +251,9 @@ final class OrphanRecoveryState
                 throw new RuntimeException;
             }
         }
-        if (($record['version'] ?? null) !== 1 || !is_array($record['lock'] ?? null)) {
+        if (($record['version'] ?? null) !== self::RECORD_VERSION || !is_array($record['lock'] ?? null)
+            || !in_array($record['phase'] ?? null, ['acquired', 'owned', 'prepared-cache', 'up-armed',
+                'serving', 'verifying', 'restoring', 'restored', 'release-armed-up', 'release-armed-down'], true)) {
             throw new RuntimeException;
         }
         return $record;

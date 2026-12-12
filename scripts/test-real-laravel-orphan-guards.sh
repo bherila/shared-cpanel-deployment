@@ -36,6 +36,9 @@ source_down=$(sha256sum "$source_app/storage/framework/down")
 source_env=$(sha256sum "$source_app/.env")
 source_bootstrap=$(sha256sum "$source_app/bootstrap/app.php")
 checks=0
+# These fixtures call both helpers directly in a single recovery session.
+exec 9<"$control"
+flock -n -x 9
 
 new_case() {
     step=$1

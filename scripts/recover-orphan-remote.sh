@@ -8,6 +8,14 @@ mode=$1 app=$2 release=$3 commit=$4 token=$5 persistent=$6 php=$7 memory=$8 site
 [[ -x $php ]] || exit 2
 timeout_binary=$(command -v timeout)
 [[ $timeout_binary == /* && -x $timeout_binary ]] || exit 2
+# Serialize resume, explicit restore and EXIT rollback on a stable inode outside
+# deploy.lock. Children inherit the same open file description, so a killed
+# supervisor cannot surrender the lease while its writer is still running.
+# Never explicitly unlock it. Only the final close releases the lease.
+control="$HOME/.deployments/$app"
+[[ -d $control && ! -L $control && $(realpath -- "$control") == "$control" ]] || exit 1
+exec 9<"$control"
+flock -n -x 9 || exit 1
 umask 077
 work=$(mktemp -d)
 ulimit -f 8192
