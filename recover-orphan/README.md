@@ -72,8 +72,8 @@ non-cancelling and use a dedicated pinned SSH key/host configuration.
 
 ## Preparation and successful serving
 
-The unlocked preflight inspects only filesystem state and writes a private bounded
-snapshot. One host session then atomically acquires the canonical lock and re-proves
+The preflight runs under a recovery lease before acquiring `deploy.lock`.
+It inspects only filesystem state and writes a private bounded snapshot. One host session then atomically acquires the canonical lock and re-proves
 that snapshot before any Laravel application or provider bootstrap. A private durable
 `recovery/<token>/record.json` captures exact lock and selected/storage ancestor
 device/inode identity, critical source/environment/metadata hashes, phase and the
@@ -104,6 +104,33 @@ the same owner. Cron remains paused. A successful result reports
 `result=serving ... cron=paused lock=released`; schedule a normal verified deployment
 to install or restore that application's managed cron. No consumer SHA pins or
 production workflows are changed implicitly by publishing this action.
+
+## Recovery lease and retries
+
+Use Linux with local filesystem directory locking, the `flock` utility and CLI
+PHP with `php://fd` support. Keep the canonical application control directory
+in place. Both operations acquire a nonblocking exclusive lock on that directory
+before the first state helper runs. The shell and its children share descriptor
+9 through cleanup and release. Trusted helpers and the verifier must preserve
+that descriptor, avoid unlocking it and never detach work. A child still holding
+the descriptor after a supervisor dies keeps competing retries out. The kernel
+releases the lease on the final close. Failure to acquire the lease stops the
+session before any rollback trap runs.
+
+The state helpers check the inherited descriptor against the canonical control
+directory. A retry then rechecks the version 2 record, selected identity, paths,
+markers and exact deployment lock. The lease covers cooperating recovery writers
+only. Keep the stopped-owner check for ordinary deployments, workers and external
+processes. Keep using the original pinned action for an interrupted version 1
+operation, whose writer did not participate in this protocol. Never edit the
+record to change its version.
+
+If cleanup was interrupted by a failed cron read, descriptor check or unlock,
+first prove the previous session and descendants stopped. With the exact lock
+still present, repeat **restore** as described below. Even an empty lock left
+after owner removal requires its persisted inode and a recognized phase. A retry
+after completed removal refuses without reacquiring `deploy.lock` or replaying
+the operation. On ambiguous evidence preserve the record for inspection.
 
 ## Failure, cancellation and explicit restore
 
